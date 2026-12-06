@@ -9,8 +9,8 @@ local announcer = require("modules.announcer")
 local shortcuts = require("modules.shortcuts")
 -- local audioRouter = require("modules.audio_router") -- 停用：旧版音频路由，已被 audio_switcher 取代
 local audioSwitcher = require("modules.audio_switcher")
--- local input = require("modules.app_input") -- 停用：语音结束已切 ABC，应用切换切英文冗余
-local doubaoVoice = require("modules.doubao_voice")
+-- local input = require("modules.app_input") -- 停用：当前不自动管理输入法，详见 README
+-- local doubaoVoice = require("modules.doubao_voice") -- 停用：豆包已支持语音结束后自动切回原输入法，无需再监控并切 ABC
 -- local mouseGestures = require("modules.mouse_gestures") -- 停用:右键上滑/回车已被 keypad 面板取代
 -- local mouseVoice = require("modules.mouse_voice") -- 停用:改用 keypad 屏幕按键
 local keypad = require("modules.keypad")
@@ -28,7 +28,7 @@ announcer.init()
 shortcuts.init()
 -- audioRouter.init()
 -- input.start() -- 停用：见上
-doubaoVoice.start()
+-- doubaoVoice.start() -- 停用：见上
 
 -- 鼠标手势
 -- mouseGestures.init() -- 停用:见上

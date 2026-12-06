@@ -34,8 +34,8 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点语音报时（8:00–21:00，Tingting 中文语音），带全屏倒计时遮罩提醒起身 |
 | `shortcuts.lua` | 启用 | `F1` 区域截屏并复制到剪贴板 |
-| `app_input.lua` | 注释 | 按应用自动切换输入法（已被语音结束切 ABC 覆盖，停用） |
-| `doubao_voice.lua` | 启用 | 豆包语音开始自动静音、结束恢复声音并切 ABC（依赖 `bin/doubao_voice_watch` 监控语音悬浮窗） |
+| `app_input.lua` | 注释 | 按应用自动切换输入法（当前停用，不自动管理输入法） |
+| `doubao_voice.lua` | 注释 | ~~豆包语音结束自动切 ABC~~（已停用：豆包自身会在语音结束后切回原输入法，无需 `bin/doubao_voice_watch` 监控） |
 | `audio_switcher.lua` | 启用 | 监听投影仪（JMGO）连接状态，自动切换音频输出到外置功放 / 显示器 |
 | `clipboard_manager.lua` | 注释 | 双击 Command 将剪贴板内容（文本/图片）发送到 Telegram，支持长文本自动分块 |
 | `window_logger.lua` | 注释 | 记录当前应用与窗口标题停留时长，写入 Obsidian 每日笔记 |
@@ -49,6 +49,8 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 启用/禁用模块：编辑 `init.lua`，取消对应行的注释即可。
 
 ## 豆包语音监控编译
+
+> 已停用：`init.lua` 中不再加载 `doubao_voice.lua`，无需 `doubao_voice_watch`。以下为历史说明。
 
 `bin/` 下只提交 Swift 源码，二进制需本地编译一次：
 
