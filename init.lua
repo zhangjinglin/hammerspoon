@@ -12,7 +12,7 @@ local audioSwitcher = require("modules.audio_switcher")
 -- local input = require("modules.app_input") -- 停用：当前不自动管理输入法，详见 README
 -- local doubaoVoice = require("modules.doubao_voice") -- 停用：豆包已支持语音结束后自动切回原输入法，无需再监控并切 ABC
 -- local mouseGestures = require("modules.mouse_gestures") -- 停用:右键上滑/回车已被 keypad 面板取代
--- local mouseVoice = require("modules.mouse_voice") -- 停用:改用 keypad 屏幕按键
+local mouseVoice = require("modules.mouse_voice") -- 鼠标长按语音(左键长按说话,松开结束)
 local keypad = require("modules.keypad")
 
 
@@ -34,7 +34,7 @@ shortcuts.init()
 -- mouseGestures.init() -- 停用:见上
 
 -- 鼠标长按语音（左键长按 → 豆包语音输入）
--- mouseVoice.init() -- 停用:改用 keypad 屏幕按键
+mouseVoice.init()
 
 -- 菜单栏虚拟按键面板(豆包语音 / 退格 / 回车 / 屏幕键盘,可拖动)
 keypad.init()
