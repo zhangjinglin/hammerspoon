@@ -6,7 +6,8 @@
 -- 所以经 bin/hidtap（CGEventPost kCGHIDEventTap）发修饰键点按，已验证可开关语音窗。
 --   按下左键 → 0.5s 内没移动且光标下是可编辑文本 → HID 点按一次启动语音
 --   松开左键 → 再 HID 点按一次（免按模式下任意键都可结束）→ 豆包结束识别、文字上屏
--- 注意：本模块不吞鼠标事件（回调一律返回 false），普通点击/双击/拖拽选字不受影响。
+-- 注意：左键事件不吞（回调返回 false），普通点击/双击/拖拽选字不受影响；
+-- 唯一例外：输入框内已有选中文本时右键单击直接删除选区（不弹菜单，见 onRightMouseDown）。
 
 local M = {}
 
@@ -299,6 +300,55 @@ local function onMouseDragged(event)
     return false
 end
 
+
+-- 焦点可编辑元素里是否有选区文本（右键删除的判定：无选区时右键恢复系统菜单）
+local function focusedSelectedText(point)
+    local sys = hs.axuielement.systemWideElement()
+    local el = axAttr(sys, "AXFocusedUIElement")
+    for _ = 1, 4 do
+        if not el then return false end
+        local role = axAttr(el, "AXRole")
+        if role and EDITABLE_ROLES[role] and role ~= "AXSecureTextField" then
+            local sel = axAttr(el, "AXSelectedText")
+            if type(sel) ~= "string" or sel == "" then return false end
+            -- 鼠标须在该元素范围内（取不到 frame 时退回只看焦点选区）
+            local pos = axAttr(el, "AXPosition")
+            local size = axAttr(el, "AXSize")
+            if type(pos) == "table" and type(size) == "table"
+                and pos.x and pos.y and size.w and size.h then
+                if point.x < pos.x or point.y < pos.y
+                    or point.x > pos.x + size.w or point.y > pos.y + size.h then
+                    return false
+                end
+            end
+            return true
+        end
+        el = axAttr(el, "AXParent")
+    end
+    return false
+end
+
+-- 选中文本时右键单击 = 直接删除选区（吞掉右键，不弹菜单）；否则放行系统菜单
+local swallowRightUp = false
+local function onRightMouseDown(event)
+    if isExcludedApp() then return false end
+    if focusedSelectedText(event:location()) then
+        swallowRightUp = true
+        hs.eventtap.keyStroke({}, "delete")
+        log("右键删除选中文本")
+        return true
+    end
+    return false
+end
+
+local function onRightMouseUp()
+    if swallowRightUp then
+        swallowRightUp = false
+        return true
+    end
+    return false
+end
+
 function M.init()
     if not ENABLED then
         print("[mouse-voice] 已在 config.mouseVoice.enabled 中关闭")
@@ -316,12 +366,18 @@ function M.init()
         hs.eventtap.event.types.leftMouseDown,
         hs.eventtap.event.types.leftMouseUp,
         hs.eventtap.event.types.leftMouseDragged,
+        hs.eventtap.event.types.rightMouseDown,
+        hs.eventtap.event.types.rightMouseUp,
     }, function(event)
         local t = event:getType()
         if t == hs.eventtap.event.types.leftMouseDown then
             return onMouseDown(event)
         elseif t == hs.eventtap.event.types.leftMouseUp then
             return onMouseUp()
+        elseif t == hs.eventtap.event.types.rightMouseDown then
+            return onRightMouseDown(event)
+        elseif t == hs.eventtap.event.types.rightMouseUp then
+            return onRightMouseUp()
         else
             return onMouseDragged(event)
         end
