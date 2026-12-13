@@ -80,7 +80,7 @@ M.mouseVoice = {
     holdMs = 300,
     moveCancelPx = 25,
     requireEditableElement = true, -- true 则只在可编辑文本框里触发
-    feedback = true,
+    feedback = false,
     debug = true,
     excludedApps = { "com.tencent.xinWeChat" },
 }
