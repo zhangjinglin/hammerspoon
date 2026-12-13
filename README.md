@@ -77,7 +77,7 @@ swiftc -O -o bin/doubao_voice_watch bin/doubao_voice_watch.swift
 - 不吞鼠标事件：普通点击、双击选词、拖拽选字完全不受影响；
 - 只在可编辑文本处触发（文本框 AX 门槛已重新打开；当年 Electron 版 OpenCode 的 AX 不可靠，现原生版实测可靠）；
 - 触发后位移超过 25px 视为拖拽，自动取消/结束；
-- 选中错字后单击右键：直接删除选区（不弹菜单），无选区时右键仍为系统菜单；
+- 选中错字后单击右键：直接删除选区（不弹菜单），无选区或全选时（如浏览器地址栏全选 URL 想复制）放行系统菜单；
 - 豆包须设为"免按模式"（按一次开始、按任意键结束），快捷键与 `config.mouseVoice.key` 一致；
 - 合成走 HID 层（`bin/hidtap`，`CGEventPost kCGHIDEventTap`），会话层合成（eventtap / System Events）豆包不识别；
 - 默认在微信里不触发（避免和微信自带的按住说话打架），可在 `config.mouseVoice.excludedApps` 调整。

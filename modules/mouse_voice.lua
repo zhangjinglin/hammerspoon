@@ -311,6 +311,11 @@ local function focusedSelectedText(point)
         if role and EDITABLE_ROLES[role] and role ~= "AXSecureTextField" then
             local sel = axAttr(el, "AXSelectedText")
             if type(sel) ~= "string" or sel == "" then return false end
+            -- 全选时放行系统菜单（浏览器地址栏点击通常全选 URL，右键意图多为复制）
+            local val = axAttr(el, "AXValue")
+            if type(val) == "string" and val ~= "" and sel == val then
+                return false
+            end
             -- 鼠标须在该元素范围内（取不到 frame 时退回只看焦点选区）
             local pos = axAttr(el, "AXPosition")
             local size = axAttr(el, "AXSize")
