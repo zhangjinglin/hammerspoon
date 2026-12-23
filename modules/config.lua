@@ -7,8 +7,9 @@ M.hotkeys = {
 -- 鼠标长按语音（modules/mouse_voice.lua）
 M.mouseVoice = {
     enabled = true,
-    -- 与豆包"免按模式"里设的快捷键保持一致（合成走 HID 层，见 modules/mouse_voice.lua）
-    key = "rightalt",       -- rightalt(右Option) / ctrl / fn / 也可直接写 keycode 数字
+    -- Fn 按住说话（豆包内置语音键）：模块在长按期间发 HID Fn down、松开时发 up。
+    -- Fn 是豆包默认语音键，无需在豆包里另设快捷键/免按模式；合成走 HID 层（见 mouse_voice.lua）
+    key = "fn",             -- 必须是"按住说话"型键(fn)；切换型键(rightalt 等单态点按)与本模块的 down/up 语义不兼容，勿换
     flags = nil,          -- 只有 key 用数字时可能需要手工指定原始 flags
     holdMs = 300,         -- 左键按住多久算长按（仅在可编辑文本内判定，用于区分放光标单击与长按语音；非文本区由 requireEditableElement 拦截）
     moveCancelPx = 25,    -- 位移超过多少像素取消（拖拽选字不受影响）

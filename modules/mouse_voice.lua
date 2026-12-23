@@ -1,20 +1,22 @@
 -- modules/mouse_voice.lua
--- 鼠标左键长按 → HID 点按一次右 Option 启动 → 松开左键再点按一次结束
+-- 鼠标左键长按 → HID 按住 Fn 键开始说话 → 松开左键松开 Fn 结束（按住说话语义）
 --
--- 原理：豆包"免按模式"设为右 Option（按一次开始、按任意键结束）。
--- 实测会话层合成（hs.eventtap / System Events）豆包直接无视，必须走 HID 层，
--- 所以经 bin/hidtap（CGEventPost kCGHIDEventTap）发修饰键点按，已验证可开关语音窗。
---   按下左键 → 0.5s 内没移动且光标下是可编辑文本 → HID 点按一次启动语音
---   松开左键 → 再 HID 点按一次（免按模式下任意键都可结束）→ 豆包结束识别、文字上屏
+-- 原理：豆包的 Fn 键是内置语音输入键（按住说话：按下开始、松开结束），与我们要的
+-- "按住鼠标说话、松手结束"天然同构，且不存在旧方案"免按模式点按切换"的盲切换
+-- 翻转问题（见下方 2026-12-23 修复记录）。实测会话层合成（hs.eventtap / System
+-- Events / Fn flagsChanged 合成）豆包直接无视，必须走 HID 层，所以经
+-- bin/hidtap（CGEventPost kCGHIDEventTap）发 Fn 的 down/up：
+--   按下左键 → HOLD_MS 内没移动且光标下是可编辑文本 → HID 发 Fn down 启动语音
+--   松开左键 → HID 发 Fn up → 豆包结束识别（随后还有约 2s 的"正在优化"处理窗，与键状态无关）
+-- Fn 的 down/up 由两个独立短命 hidtap 进程发出（down 进程退出后按住状态由事件流
+-- 本身保持），2026-12-23 实测窗口随 down 出现、随 up 消失。Fn 键事件早前只在会话层
+-- 合成试过并失败，HID 层没测过——这次补测成立（见 README 设计缘由）。
 -- 注意：左键事件不吞（回调返回 false），普通点击/双击/拖拽选字不受影响；
 -- 唯一例外：输入框内已有选中文本时右键单击直接删除选区（不弹菜单，见 onRightMouseDown）。
--- 可靠性（2026-12-23 修"松开后语音窗不关、文字不上屏"）：
---  1) hidtap 点按全部入队串行执行（见 pumpTapQueue），杜绝两个进程 down/up 交错反转开关；
---  2) 结束点按后借 doubao_voice 监控的豆包浮窗窗号做确认：4/7/10.5s 三次检查，
---     窗号与松手时原封不动才补发点按（见 scheduleEndVerify；豆包处理窗是新窗号，
---     窗号变化即证明结束已生效，处理期（约 2s）内不补发以免把语音重开）；
---  3) 监听 tapDisabledByTimeout/UserInput 自动重启用 eventtap；若 mouseUp 仍丢失导致
---     状态卡在 active，下一次 mouseDown 会先结束语音再重新走长按流程（见 onMouseDown）。
+-- 可靠性兜底：
+--  1) Fn up 幂等：多发/重发无害。MAX_HOLD_MS 超时强制松开；若 mouseUp 丢失导致
+--     状态卡在 active，下一次 mouseDown 会先补发 Fn up 再重新走长按流程；
+--  2) 监听 tapDisabledByTimeout/UserInput 自动重启用 eventtap，尽量不丢 mouseUp。
 
 local M = {}
 
@@ -22,7 +24,7 @@ local config = require("modules.config").mouseVoice or {}
 local doubaoVoice = require("modules.doubao_voice")
 
 local ENABLED          = config.enabled ~= false
-local KEY_NAME         = config.key or "rightalt"
+local KEY_NAME         = config.key or "fn"
 local EXTRA_FLAGS      = config.flags
 local HOLD_MS          = config.holdMs or 1200
 local MOVE_CANCEL_PX   = config.moveCancelPx or 25
@@ -132,68 +134,17 @@ end
 -- 会话层合成豆包不认，必须走 HID 层（bin/hidtap），已实测可开关语音窗
 local HID_BIN = os.getenv("HOME") .. "/.hammerspoon/bin/hidtap"
 
--- 豆包"免按模式"是盲切换：点按一次启动，再点按一次结束，没有任何状态回执。
--- 因此点按必须严格串行：hidtap 进程自身要睡 0.12s，若下一次点按在上一次
--- 还没跑完时就并发启动，两个进程的 down/up 会在 HID 层交错，
--- "开→关"可能变成"关→开"，之后每次开关全部反向。故用队列保证一次只有一个 hidtap 在跑。
-local tapInFlight = false
-local tapQueue = {}
-
-local function pumpTapQueue()
-    if tapInFlight then return end
-    local item = table.remove(tapQueue, 1)
-    if not item then return end
-    tapInFlight = true
-    local t = hs.task.new(HID_BIN, function()
-        tapInFlight = false
-        pumpTapQueue()
-    end, function() end, { tostring(VOICE_KEY.code) })
+-- Fn"按住说话"：down 启动、up 结束（见文件头）。down/up 各由一个短命 hidtap 进程发出，
+-- 进程退出后按住状态由 HID 事件流本身保持；up 幂等（重复发无害），不需要旧"免按模式"
+-- 盲切换方案的串行队列与结束确认重试（后者见 git 历史 fb2b443 及 README 设计缘由）。
+local function postVoiceKey(isDown, reason)
+    local t = hs.task.new(HID_BIN, function() end, function() end,
+        { tostring(VOICE_KEY.code), isDown and "down" or "up" })
     if t and t:start() then
-        log("HID 点按快捷键 %s (code=%s) 一次 (%s)", tostring(KEY_NAME), tostring(VOICE_KEY.code),
-            tostring(item.reason or ""))
+        log("HID %s 快捷键 %s (code=%s) (%s)", isDown and "按下" or "松开",
+            tostring(KEY_NAME), tostring(VOICE_KEY.code), tostring(reason or ""))
     else
-        tapInFlight = false
-        log("hidtap 启动失败 (%s)", tostring(item.reason or ""))
-        pumpTapQueue()
-    end
-end
-
--- 豆包"免按模式"：点按一次启动（任意键结束），这里每次调都发一次 HID 点按（入队串行执行）
-local function tapVoiceKey(reason)
-    table.insert(tapQueue, { reason = reason })
-    pumpTapQueue()
-end
-
--- 结束确认：借 doubao_voice 监控的豆包浮窗窗号集合，确认松开后的结束点按是否真的生效。
--- 判据是"窗号原封不动"而非"窗还在"：豆包结束是三段式（关录音窗→开新窗号的"正在优化"
--- 处理窗→关窗），且处理窗要留约 2s，所以点按生效后窗号必然变化（或变空）；反之若点按被吞，
--- 录音窗号会原封不动（实测 2026-12-23 的日志）。故只在"检查时刻窗号集合与松手时完全一致
--- 且非空"时才补发，且故意等到 4s 起（处理窗早已结束或换号），避免在处理期补点把语音重开。
--- 补发后若生效窗号会变/变空，后续检查自动跳过；若仍没生效，最多补 3 次。
-local END_VERIFY_DELAYS = { 4.0, 7.0, 10.5 } -- 秒，与豆包"处理中"窗的约 2s 寿命拉开距离
-local verifyTimers = {}
-
-local function stopEndVerify()
-    for _, t in ipairs(verifyTimers) do
-        t:stop()
-    end
-    verifyTimers = {}
-end
-
-local function scheduleEndVerify()
-    stopEndVerify()
-    if not doubaoVoice.isWatcherRunning() then return end
-    local sigAtFinish = doubaoVoice.windowSignature()
-    if sigAtFinish == "" then return end -- 松手瞬间已在关窗流程里（或本就没开窗），无需确认
-    for i, delay in ipairs(END_VERIFY_DELAYS) do
-        verifyTimers[#verifyTimers + 1] = hs.timer.doAfter(delay, function()
-            if doubaoVoice.isVoiceOn()
-                and doubaoVoice.windowSignature() == sigAtFinish then
-                log("松开 %.1fs 后录音窗号 %s 原封不动，结束点按未生效，补点按（第 %d 次确认）",
-                    delay, sigAtFinish, i)
-                tapVoiceKey("end-verify-" .. i)
-            end
-        end)
+        log("hidtap 启动失败 (%s %s)", isDown and "down" or "up", tostring(reason or ""))
     end
 end
 
@@ -315,8 +266,7 @@ local function onHoldReached()
 
     state = "active"
     keyDown = true
-    stopEndVerify() -- 上一次结束的确认重试就此作废，避免启动后又被"补结束"关掉
-    tapVoiceKey("start")
+    postVoiceKey(true, "start")
     alert("🎤 说话中，松开结束", 0.8)
 
     -- 兜底：鼠标抬起事件丢失时不至于让豆包一直停在语音状态
@@ -331,8 +281,7 @@ function M.finish(reason)
     reset()
     if wasActive then
         keyDown = false
-        tapVoiceKey(reason or "mouseup")
-        scheduleEndVerify()
+        postVoiceKey(false, reason or "mouseup")
     end
 end
 
@@ -442,10 +391,10 @@ function M.init()
     -- 上次异常退出可能留下按住状态
     postFlags(0)
 
-    -- 启动豆包语音窗监控（只读状态源，供结束确认/补发使用）；失败时静默降级为原来的盲切换
+    -- 启动豆包语音窗监控（只读，供 mv.status() 查询语音窗真假/窗号；Fn 按住方案本身不依赖它）
     local okWatch, errWatch = pcall(function() doubaoVoice.start() end)
     if not okWatch then
-        print("[mouse-voice] 语音窗监控启动失败，结束确认不可用: " .. tostring(errWatch))
+        print("[mouse-voice] 语音窗监控启动失败（仅影响 status 查询）: " .. tostring(errWatch))
     end
 
     local types = hs.eventtap.event.types
@@ -511,14 +460,14 @@ end
 
 -- ---- 手动调试接口（可在 Hammerspoon 控制台里调用）----
 
--- 不碰鼠标，直接点按两次语音键（中间隔 N 秒），用来验证"合成按键能否唤起豆包"
+-- 不碰鼠标：按下语音键（中间隔 N 秒），再松开，用来验证"合成按键能否唤起豆包"
 function M.test(seconds)
     seconds = seconds or 2
-    print(string.format("[mouse-voice] 手动测试：点按 %s 启动，%s 秒后点按结束",
+    print(string.format("[mouse-voice] 手动测试：按下 %s，%s 秒后松开",
         tostring(KEY_NAME), tostring(seconds)))
-    tapVoiceKey("test-start")
+    postVoiceKey(true, "test-start")
     hs.timer.doAfter(seconds, function()
-        tapVoiceKey("test-end")
+        postVoiceKey(false, "test-end")
         print("[mouse-voice] 手动测试结束")
     end)
 end

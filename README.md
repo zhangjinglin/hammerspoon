@@ -30,7 +30,7 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | 模块 | 状态 | 功能 |
 | --- | --- | --- |
 | `mouse_gestures.lua` | 注释 | 右键鼠标手势：按住右键**上滑** = 显示/隐藏键盘显示程序（Keyboard Viewer），**下滑** = Return；普通右键点击仍正常弹出菜单(已被 keypad 面板取代) |
-| `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 点按豆包语音快捷键（右 Option）开始语音，松开左键再点按一次结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；点按串行排队+语音窗状态确认重试，松开后不再出现卡住的语音小条 |
+| `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束 |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点语音报时（8:00–21:00，Tingting 中文语音），带全屏倒计时遮罩提醒起身 |
 | `shortcuts.lua` | 启用 | `F1` 区域截屏并复制到剪贴板 |
@@ -68,19 +68,20 @@ swiftc -O -o bin/doubao_voice_watch bin/doubao_voice_watch.swift
 
 - **需求来源**：主要在 OpenCode 里说话输入、基本不用键盘；微信输入法“在输入框内按住鼠标左键说话、松开结束”的体验很好，故在豆包上复刻同一手势。
 - **为什么只能黑盒调用豆包语音**：本地 ASR 模型（`asr_model.model`，约 442MB，FLUTE 容器）没有可调用的独立运行时——引擎编译在豆包主程序内且符号剥离、无导出符号、载荷混淆、无本机 API，只能通过其“免按模式”语音快捷键通道开关语音。
-- **为什么走 HID 层点按**：实测会话层合成（Hammerspoon eventtap、Fn flagsChanged 合成等）豆包不识别，必须用 `bin/hidtap` 以 `CGEventPost(kCGHIDEventTap)` 点按右 Option；合成鼠标事件同样无法触发本模块，验证需真实物理操作。
+- **为什么走 HID 层点按**：实测会话层合成（Hammerspoon eventtap、Fn flagsChanged 合成等）豆包不识别，必须用 `bin/hidtap` 以 `CGEventPost(kCGHIDEventTap)` 发键；合成鼠标事件同样无法触发本模块，验证需真实物理操作。Fn 键早前只在会话层合成试过并失败，HID 层实际一直没测过（2026-12-23 当天补测成立，见下）。
 - **为什么现在重新启用、且只在输入框触发**：2026-10-09 引入时因 Electron 版 OpenCode 等应用 AX 文本识别不可靠而关掉文本框门槛（任意处长按即触发），2026-10-25 整体改用 keypad 点击切换而停用；现 OpenCode 已是原生 Rust 版（单二进制、AppKit、无 Electron Framework），实测 AX 可靠，故恢复启用并重新打开门槛，非文本区长按不误触。
 - **阈值 300ms 的取舍**：非文本区已被门槛拦截，`holdMs` 只需区分输入框内“放光标单击”与“长按说话”；500ms 迟滞明显，故降为 300ms，若慢点击误触发可在 config 里回调 400~500ms。
 - **为什么关掉触发提示**：`hs.alert` 在点按发出的瞬间显示，比豆包语音浮窗早约 0.5s，会误导提前开口、丢掉首字；故不显示任何我方提示，以浮窗出现时刻为准。
 - **为什么有右键删选区**：听写错误多是几个字错而非整句错，整句撤销重说成本高、开键盘回退麻烦；故在焦点可编辑元素内有选区时拦截右键直接删除选区（不弹菜单），无选区放行系统菜单，由 Hammerspoon 实现、不依赖豆包。
 - **为什么点按要串行排队、结束要做确认重试（2026-12-23）**：免按模式是盲切换（点按开、再点按关、无回执）。原实现每次点按都新起一个 `hidtap` 进程，进程要睡 0.12s 才发 up——短句松手时后来启动的进程可能与先前的 down/up 在 HID 层交错，把"开→关"变成"关→开"，之后每次开关全部反向；且结束点按若被豆包吞掉毫无感知，语音窗就一直挂着、文字不上屏（最长挂到 `maxHoldMs` 兜底，还可能连累前台浏览器）。故改为：①所有点按入队串行、同一时刻只有一个 `hidtap` 在跑；②复用已有的 `doubao_voice_watch` 监控做状态源（`modules/doubao_voice.lua`，已去掉旧的"结束切 ABC"、只读维护浮窗窗号集合；监控进程每次窗口集合变化都打一行 `SET` 上报，Lua 侧取窗号签名）。结束确认的关键判据是**窗号有没有变**而非"窗还在不在"：实测（2026-12-23 窗口级日志）豆包松手结束是三段式——关录音窗 → 开新窗号的"正在优化"处理窗（约 2s）→ 关窗，所以点按生效后窗号必变/变空；反之点按被吞时录音窗号原封不动。故松手后 4/7/10.5s 检查：窗号集合与松手时完全一致且非空才补发点按、最多 3 次，处理期（约 2s）内绝不补发（初版按 1.2s+空/非空判定会误点进处理窗、把语音重新打开，已改为此判据）。顺带：窗号签名还使判定对尺寸变化（118↔116px）免疫。③监听 `tapDisabledByTimeout/UserInput` 自动重启用 eventtap，且状态卡在 `active` 时下一次 mouseDown 先结束语音再重新开始，避免丢了 mouseUp 后整模块锁死。
+- **为什么改用 Fn 按住（取代上条的切换型点按方案）**：2026-12-23 用户提出 Fn 本就是"按住说话"键，与"按住鼠标说、松手结束"同构。补测证实：`hidtap 63 tap`（120ms 点按）在按住模式下豆包不理会（窗不出现），但 Fn down 保持期间语音窗在、Fn up 后立即消失，且两个独立短命进程分别发 down/up 也成立（down 进程退出后状态由事件流保持）。按住语义下键状态即语音状态，不再有盲切换翻转、点按丢失、处理期误点重开等一串问题；Fn up 幂等，丢一次还有超时强制松开 + 卡死自恢复兜底。代价：模块从此只支持按住型键（`config.mouseVoice.key = "fn"`，勿换 rightalt 等切换型键）；豆包侧无需改设置，Fn 内置语音键与右 Option 免按模式并存。上一条的串行队列+窗号确认逻辑随之删除，保留在 git 历史（`fb2b443`）可回滚；`doubao_voice` 监控保留供 `mv.status()` 只读查询。
 
 - 不吞鼠标事件：普通点击、双击选词、拖拽选字完全不受影响；
 - 只在可编辑文本处触发（文本框 AX 门槛已重新打开；当年 Electron 版 OpenCode 的 AX 不可靠，现原生版实测可靠）；
 - 触发后位移超过 25px 视为拖拽，自动取消/结束；
 - 选中错字后单击右键：直接删除选区（不弹菜单），无选区或全选时（如浏览器地址栏全选 URL 想复制）放行系统菜单；
-- 豆包须设为"免按模式"（按一次开始、按任意键结束），快捷键与 `config.mouseVoice.key` 一致；
-- 合成走 HID 层（`bin/hidtap`，`CGEventPost kCGHIDEventTap`），会话层合成（eventtap / System Events）豆包不识别；
+- 用豆包内置 Fn 按住说话（无需在豆包里另设快捷键或开免按模式），`config.mouseVoice.key = "fn"` 勿改；
+- 合成走 HID 层（`bin/hidtap <code> down|up`，`CGEventPost kCGHIDEventTap`），会话层合成（eventtap / System Events）豆包不识别；Fn 的 120ms 点按豆包不理会，必须 down/up 分开发（按住期间窗在、up 后窗消）；
 - 默认在微信里不触发（避免和微信自带的按住说话打架），可在 `config.mouseVoice.excludedApps` 调整。
 
 `modules/config.lua` 里的可调项：
@@ -88,7 +89,7 @@ swiftc -O -o bin/doubao_voice_watch bin/doubao_voice_watch.swift
 ```lua
 M.mouseVoice = {
     enabled = true,
-    key = "rightalt",     -- 必须和豆包输入法设置里的语音快捷键一致（rightalt/ctrl/fn）
+    key = "fn",           -- 豆包内置 Fn 按住说话键（勿换切换型键）
     holdMs = 300,
     moveCancelPx = 25,
     requireEditableElement = true, -- true 则只在可编辑文本框里触发
@@ -108,7 +109,7 @@ swiftc -O -o bin/hidtap bin/hidtap.swift
 
 ```lua
 local mv = require("modules.mouse_voice")
-mv.test(2)     -- 不碰鼠标，HID 点按两次（隔 2 秒），验证豆包会不会出语音悬浮条
+mv.test(2)     -- 不碰鼠标，HID 按下 Fn（隔 2 秒）再松开，验证豆包会不会出语音悬浮条
 mv.inspect()   -- 把鼠标放到输入框上执行，看 AX 文本框/选区识别状态（触发门槛判定依据）
 mv.status()    -- 当前状态 / 监控进程 / 豆包语音是否开启
 ```
