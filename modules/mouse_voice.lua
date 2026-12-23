@@ -103,9 +103,17 @@ local guardTimer = nil
 local keyDown = false
 local tap = nil
 
+local DEBUG_LOG_FILE = os.getenv("HOME") .. "/.hammerspoon/mouse-voice-debug.log"
+
 local function log(fmt, ...)
     if DEBUG then
-        print("[mouse-voice] " .. string.format(fmt, ...))
+        local msg = "[mouse-voice] " .. string.format(fmt, ...)
+        print(msg)
+        local f = io.open(DEBUG_LOG_FILE, "a")
+        if f then
+            f:write(os.date("%H:%M:%S ") .. msg .. "\n")
+            f:close()
+        end
     end
 end
 
@@ -326,35 +334,137 @@ end
 
 
 -- 焦点可编辑元素里是否有选区文本（右键删除的判定：无选区时右键恢复系统菜单）
-local function focusedSelectedText(point)
-    local sys = hs.axuielement.systemWideElement()
-    local el = axAttr(sys, "AXFocusedUIElement")
-    for _ = 1, 4 do
-        if not el then return false end
-        local role = axAttr(el, "AXRole")
-        if role and EDITABLE_ROLES[role] and role ~= "AXSecureTextField" then
-            local sel = axAttr(el, "AXSelectedText")
-            if type(sel) ~= "string" or sel == "" then return false end
-            -- 全选时放行系统菜单（浏览器地址栏点击通常全选 URL，右键意图多为复制）
-            local val = axAttr(el, "AXValue")
-            if type(val) == "string" and val ~= "" and sel == val then
-                return false
-            end
-            -- 鼠标须在该元素范围内（取不到 frame 时退回只看焦点选区）
-            local pos = axAttr(el, "AXPosition")
-            local size = axAttr(el, "AXSize")
-            if type(pos) == "table" and type(size) == "table"
-                and pos.x and pos.y and size.w and size.h then
-                if point.x < pos.x or point.y < pos.y
-                    or point.x > pos.x + size.w or point.y > pos.y + size.h then
-                    return false
+-- [诊断]转储元素及其子/孙元素的角色与选区属性（debug 开时用，定位 Web 界面的真实编辑元素）
+local function describeEl(el, depth)
+    if not el or depth > 2 then return "" end
+    local role = tostring(axAttr(el, "AXRole"))
+    local val = axAttr(el, "AXValue")
+    local valLen = (type(val) == "string") and (#val) or 0
+    local range = axAttr(el, "AXSelectedTextRange")
+    local rlen = (type(range) == "table") and range.length or "-"
+    local rloc = (type(range) == "table") and range.location or "-"
+    local nchar = axAttr(el, "AXNumberOfCharacters")
+    local kids = axAttr(el, "AXChildren")
+    local kidStrs = {}
+    if type(kids) == "table" then
+        for i = 1, math.min(#kids, 10) do
+            kidStrs[#kidStrs + 1] = describeEl(kids[i], depth + 1)
+        end
+    end
+    return string.format("%s(vlen=%d,r=%s/%s,n=%s)[%s]",
+        role, valLen, tostring(rloc), tostring(rlen), tostring(nchar), table.concat(kidStrs, ","))
+end
+
+-- 选区状态双通道：原生文本元素有 AXSelectedText 字符串；WebKit 页面（Rune 输入框，
+-- 2026-12-23 实测）不提供它，只能退到 AXSelectedTextRange 的长度。返回 hasSel, isFull, desc。
+local function selectionState(el)
+    local sel = axAttr(el, "AXSelectedText")
+    if type(sel) == "string" and sel ~= "" then
+        local val = axAttr(el, "AXValue")
+        -- 全选时放行系统菜单（浏览器地址栏点击通常全选 URL，右键意图多为复制）
+        local isFull = (type(val) == "string" and val ~= "" and sel == val)
+        return true, isFull, string.format("sel=%q", sel)
+    end
+    local range = axAttr(el, "AXSelectedTextRange")
+    local rlen = (type(range) == "table") and tonumber(range.length) or nil
+    local nchar = axAttr(el, "AXNumberOfCharacters")
+    local hasSel = (rlen ~= nil and rlen > 0)
+    local isFull = (hasSel and type(nchar) == "number" and nchar > 0 and rlen >= nchar)
+    return hasSel, isFull, string.format("rangeLen=%s nchar=%s rangeLoc=%s",
+        tostring(rlen), tostring(nchar),
+        tostring(type(range) == "table" and range.location or nil))
+end
+
+local function pointInElementFrame(el, point)
+    local pos = axAttr(el, "AXPosition")
+    local size = axAttr(el, "AXSize")
+    if type(pos) == "table" and type(size) == "table"
+        and pos.x and pos.y and size.w and size.h then
+        return point.x >= pos.x and point.y >= pos.y
+            and point.x <= pos.x + size.w and point.y <= pos.y + size.h
+    end
+    return true -- 取不到 frame 时退回只看选区
+end
+
+-- 元素本身是否"可编辑且有部分选区"：true=命中可删；"full"=全选（应放行菜单）；false=不是
+local function editableSelectionHit(el, point)
+    local role = axAttr(el, "AXRole")
+    if not (role and EDITABLE_ROLES[role] and role ~= "AXSecureTextField") then
+        return false
+    end
+    local hasSel, isFull, desc = selectionState(el)
+    if not hasSel then return false end
+    if isFull then
+        log("[诊断]右键判定: 全选放行菜单 role=%s (%s)", tostring(role), desc)
+        return "full"
+    end
+    if not pointInElementFrame(el, point) then return false end
+    log("[诊断]右键判定: 命中删除 role=%s (%s)", tostring(role), desc)
+    return true
+end
+
+-- 在 root 子树里广搜带选区的可编辑元素（深度≤2、节点≤60）。Web 界面里真实编辑元素
+-- （AXTextArea）藏在光标节点祖先的子元素里，焦点元素甚至是个空壳 AXComboBox
+-- （2026-12-23 实测日志：光标链 AXGroup 的子元素含 AXTextArea(r=40/2,n=43)）。
+local function findSelectedInSubtree(root, point)
+    local queue = { { el = root, d = 0 } }
+    local seen = 0
+    while #queue > 0 and seen < 60 do
+        local item = table.remove(queue, 1)
+        seen = seen + 1
+        local hit = editableSelectionHit(item.el, point)
+        if hit then return hit end
+        if item.d < 2 then
+            local kids = axAttr(item.el, "AXChildren")
+            if type(kids) == "table" then
+                for _, kid in ipairs(kids) do
+                    queue[#queue + 1] = { el = kid, d = item.d + 1 }
                 end
             end
-            return true
         end
-        el = axAttr(el, "AXParent")
     end
     return false
+end
+
+local function focusedSelectedText(point)
+    -- 路径1：焦点元素及其父链
+    local sys = hs.axuielement.systemWideElement()
+    local el = axAttr(sys, "AXFocusedUIElement")
+    local chain = {}
+    for _ = 1, 4 do
+        if not el then break end
+        chain[#chain + 1] = tostring(axAttr(el, "AXRole"))
+        local hit = editableSelectionHit(el, point)
+        if hit == true then return true end
+        if hit == "full" then return false end
+        el = axAttr(el, "AXParent")
+    end
+    -- 路径2：光标元素及其祖先子树（Web 界面专用：焦点上报不可靠时兜底）
+    local cur = hs.axuielement.systemElementAtPosition(point)
+    for _ = 1, 3 do -- 实测真实 AXTextArea 在光标节点上 2 层祖先的子元素里，3 层足够且限制耗时
+        if not cur then break end
+        local hit = editableSelectionHit(cur, point)
+        if hit == true then return true end
+        if hit == "full" then return false end
+        local sub = findSelectedInSubtree(cur, point)
+        if sub == true then return true end
+        if sub == "full" then return false end
+        cur = axAttr(cur, "AXParent")
+    end
+    log("[诊断]右键判定: 未命中 焦点链=%s", table.concat(chain, "<"))
+    return false
+end
+
+-- [诊断]光标下元素转储：沿父链逐层打角色与选区属性（Web 界面真实编辑元素定位用）
+local function dumpCursorChain(point)
+    local el = hs.axuielement.systemElementAtPosition(point)
+    local parts = {}
+    for i = 1, 6 do
+        if not el then break end
+        parts[#parts + 1] = describeEl(el, i == 1 and 0 or 1)
+        el = axAttr(el, "AXParent")
+    end
+    log("[诊断]光标元素链: %s", table.concat(parts, " ^ "))
 end
 
 -- 选中文本时右键单击 = 直接删除选区（吞掉右键，不弹菜单）；否则放行系统菜单
@@ -366,6 +476,10 @@ local function onRightMouseDown(event)
         hs.eventtap.keyStroke({}, "delete")
         log("右键删除选中文本")
         return true
+    end
+    if DEBUG then
+        local ok, err = pcall(dumpCursorChain, event:location())
+        if not ok then log("[诊断]光标转储异常: %s", tostring(err)) end
     end
     return false
 end

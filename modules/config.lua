@@ -16,7 +16,7 @@ M.mouseVoice = {
     maxHoldMs = 120000,   -- 兜底：最长按住时间
     requireEditableElement = true, -- 已重新打开：现 OpenCode 为原生版,AX 文本框识别应可靠;长按仅在可编辑文本处触发
     feedback = false,     -- 已关闭触发提示：它比豆包语音浮窗早约0.5s,会误导提前开口丢首字;以豆包浮窗出现为准
-    debug = false,      -- true 则输出日志到控制台（排查时再打开）
+    debug = false,      -- true 则输出日志到控制台（排查时再打开；含右键判定诊断）
     excludedApps = {      -- 应用黑名单（bundle id 或名称）
         "com.tencent.xinWeChat",
     },
