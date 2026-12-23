@@ -8,6 +8,13 @@
 --   松开左键 → 再 HID 点按一次（免按模式下任意键都可结束）→ 豆包结束识别、文字上屏
 -- 注意：左键事件不吞（回调返回 false），普通点击/双击/拖拽选字不受影响；
 -- 唯一例外：输入框内已有选中文本时右键单击直接删除选区（不弹菜单，见 onRightMouseDown）。
+-- 可靠性（2026-12-23 修"松开后语音窗不关、文字不上屏"）：
+--  1) hidtap 点按全部入队串行执行（见 pumpTapQueue），杜绝两个进程 down/up 交错反转开关；
+--  2) 结束点按后借 doubao_voice 监控的豆包浮窗窗号做确认：4/7/10.5s 三次检查，
+--     窗号与松手时原封不动才补发点按（见 scheduleEndVerify；豆包处理窗是新窗号，
+--     窗号变化即证明结束已生效，处理期（约 2s）内不补发以免把语音重开）；
+--  3) 监听 tapDisabledByTimeout/UserInput 自动重启用 eventtap；若 mouseUp 仍丢失导致
+--     状态卡在 active，下一次 mouseDown 会先结束语音再重新走长按流程（见 onMouseDown）。
 
 local M = {}
 
@@ -125,11 +132,69 @@ end
 -- 会话层合成豆包不认，必须走 HID 层（bin/hidtap），已实测可开关语音窗
 local HID_BIN = os.getenv("HOME") .. "/.hammerspoon/bin/hidtap"
 
--- 豆包"免按模式"：点按一次启动（任意键结束），这里每次调都发一次 HID 点按
+-- 豆包"免按模式"是盲切换：点按一次启动，再点按一次结束，没有任何状态回执。
+-- 因此点按必须严格串行：hidtap 进程自身要睡 0.12s，若下一次点按在上一次
+-- 还没跑完时就并发启动，两个进程的 down/up 会在 HID 层交错，
+-- "开→关"可能变成"关→开"，之后每次开关全部反向。故用队列保证一次只有一个 hidtap 在跑。
+local tapInFlight = false
+local tapQueue = {}
+
+local function pumpTapQueue()
+    if tapInFlight then return end
+    local item = table.remove(tapQueue, 1)
+    if not item then return end
+    tapInFlight = true
+    local t = hs.task.new(HID_BIN, function()
+        tapInFlight = false
+        pumpTapQueue()
+    end, function() end, { tostring(VOICE_KEY.code) })
+    if t and t:start() then
+        log("HID 点按快捷键 %s (code=%s) 一次 (%s)", tostring(KEY_NAME), tostring(VOICE_KEY.code),
+            tostring(item.reason or ""))
+    else
+        tapInFlight = false
+        log("hidtap 启动失败 (%s)", tostring(item.reason or ""))
+        pumpTapQueue()
+    end
+end
+
+-- 豆包"免按模式"：点按一次启动（任意键结束），这里每次调都发一次 HID 点按（入队串行执行）
 local function tapVoiceKey(reason)
-    hs.task.new(HID_BIN, function() end, function() end, { tostring(VOICE_KEY.code) }):start()
-    log("HID 点按快捷键 %s (code=%s) 一次 (%s)", tostring(KEY_NAME), tostring(VOICE_KEY.code),
-        tostring(reason or ""))
+    table.insert(tapQueue, { reason = reason })
+    pumpTapQueue()
+end
+
+-- 结束确认：借 doubao_voice 监控的豆包浮窗窗号集合，确认松开后的结束点按是否真的生效。
+-- 判据是"窗号原封不动"而非"窗还在"：豆包结束是三段式（关录音窗→开新窗号的"正在优化"
+-- 处理窗→关窗），且处理窗要留约 2s，所以点按生效后窗号必然变化（或变空）；反之若点按被吞，
+-- 录音窗号会原封不动（实测 2026-12-23 的日志）。故只在"检查时刻窗号集合与松手时完全一致
+-- 且非空"时才补发，且故意等到 4s 起（处理窗早已结束或换号），避免在处理期补点把语音重开。
+-- 补发后若生效窗号会变/变空，后续检查自动跳过；若仍没生效，最多补 3 次。
+local END_VERIFY_DELAYS = { 4.0, 7.0, 10.5 } -- 秒，与豆包"处理中"窗的约 2s 寿命拉开距离
+local verifyTimers = {}
+
+local function stopEndVerify()
+    for _, t in ipairs(verifyTimers) do
+        t:stop()
+    end
+    verifyTimers = {}
+end
+
+local function scheduleEndVerify()
+    stopEndVerify()
+    if not doubaoVoice.isWatcherRunning() then return end
+    local sigAtFinish = doubaoVoice.windowSignature()
+    if sigAtFinish == "" then return end -- 松手瞬间已在关窗流程里（或本就没开窗），无需确认
+    for i, delay in ipairs(END_VERIFY_DELAYS) do
+        verifyTimers[#verifyTimers + 1] = hs.timer.doAfter(delay, function()
+            if doubaoVoice.isVoiceOn()
+                and doubaoVoice.windowSignature() == sigAtFinish then
+                log("松开 %.1fs 后录音窗号 %s 原封不动，结束点按未生效，补点按（第 %d 次确认）",
+                    delay, sigAtFinish, i)
+                tapVoiceKey("end-verify-" .. i)
+            end
+        end)
+    end
 end
 
 function M.press()
@@ -250,6 +315,7 @@ local function onHoldReached()
 
     state = "active"
     keyDown = true
+    stopEndVerify() -- 上一次结束的确认重试就此作废，避免启动后又被"补结束"关掉
     tapVoiceKey("start")
     alert("🎤 说话中，松开结束", 0.8)
 
@@ -266,11 +332,20 @@ function M.finish(reason)
     if wasActive then
         keyDown = false
         tapVoiceKey(reason or "mouseup")
+        scheduleEndVerify()
     end
 end
 
 local function onMouseDown(event)
-    if state ~= "idle" then return false end
+    if state == "active" then
+        -- 上次的 mouseUp 丢了（tap 被系统禁用/休眠唤醒等），状态卡在 active：
+        -- 若继续无视这次按下，用户就没有任何办法把语音关掉。先按正常结束流程关掉语音窗，
+        -- 再把这一次按下当作全新长按继续走（0.3s 后重新开始语音）。
+        log("检测到状态卡在 active（上次抬手事件丢失），先结束语音再重新开始")
+        M.finish("stuck-recovery")
+    elseif state == "armed" then
+        reset()
+    end
     pressPoint = event:location()
     state = "armed"
     armTimer = hs.timer.doAfter(HOLD_MS / 1000, onHoldReached)
@@ -367,22 +442,42 @@ function M.init()
     -- 上次异常退出可能留下按住状态
     postFlags(0)
 
-    tap = hs.eventtap.new({
-        hs.eventtap.event.types.leftMouseDown,
-        hs.eventtap.event.types.leftMouseUp,
-        hs.eventtap.event.types.leftMouseDragged,
-        hs.eventtap.event.types.rightMouseDown,
-        hs.eventtap.event.types.rightMouseUp,
-    }, function(event)
+    -- 启动豆包语音窗监控（只读状态源，供结束确认/补发使用）；失败时静默降级为原来的盲切换
+    local okWatch, errWatch = pcall(function() doubaoVoice.start() end)
+    if not okWatch then
+        print("[mouse-voice] 语音窗监控启动失败，结束确认不可用: " .. tostring(errWatch))
+    end
+
+    local types = hs.eventtap.event.types
+    local eventTypes = {
+        types.leftMouseDown,
+        types.leftMouseUp,
+        types.leftMouseDragged,
+        types.rightMouseDown,
+        types.rightMouseUp,
+    }
+    -- tap 被系统禁用时（回调超时/用户输入导致）若不监听这两个类型就永远收不到后续事件，
+    -- mouseUp 也会跟着丢；监听到就立即重新启用（Hammerspoon 无自动重启用）
+    local tapDisabledByTimeout = types.tapDisabledByTimeout
+    local tapDisabledByUserInput = types.tapDisabledByUserInput
+    if tapDisabledByTimeout then table.insert(eventTypes, tapDisabledByTimeout) end
+    if tapDisabledByUserInput then table.insert(eventTypes, tapDisabledByUserInput) end
+
+    tap = hs.eventtap.new(eventTypes, function(event)
         local t = event:getType()
-        if t == hs.eventtap.event.types.leftMouseDown then
+        if t == types.leftMouseDown then
             return onMouseDown(event)
-        elseif t == hs.eventtap.event.types.leftMouseUp then
+        elseif t == types.leftMouseUp then
             return onMouseUp()
-        elseif t == hs.eventtap.event.types.rightMouseDown then
+        elseif t == types.rightMouseDown then
             return onRightMouseDown(event)
-        elseif t == hs.eventtap.event.types.rightMouseUp then
+        elseif t == types.rightMouseUp then
             return onRightMouseUp()
+        elseif (tapDisabledByTimeout and t == tapDisabledByTimeout)
+            or (tapDisabledByUserInput and t == tapDisabledByUserInput) then
+            log("eventtap 被系统禁用（type=%s），重新启用", tostring(t))
+            if tap then tap:enable() end
+            return false
         else
             return onMouseDragged(event)
         end
