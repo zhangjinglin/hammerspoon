@@ -22,6 +22,18 @@ M.mouseVoice = {
     },
 }
 
+-- Chrome 右键鼠标手势（modules/chrome_gestures.lua）：下→右 关闭当前标签页
+M.chromeGestures = {
+    enabled = true,
+    bundleIDs = { "com.google.Chrome" },
+    stepPx = 12,          -- 方向采样步长（像素）
+    minSegmentPx = 25,    -- 下 / 右每段所需最小累计位移（像素）
+    clickMaxMovePx = 15,  -- 最大位移不超过此值视为普通右键单击，回放菜单
+    showTrail = true,     -- 拖动手势时实时绘制轨迹线与方向提示
+    feedback = false,     -- true 则关闭标签页时弹出简短提示
+    debug = false,        -- true 则在控制台打印轨迹日志
+}
+
 M.debug = true
 
 return M
