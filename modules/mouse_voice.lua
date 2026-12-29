@@ -102,6 +102,8 @@ local armTimer = nil
 local guardTimer = nil
 local keyDown = false
 local tap = nil
+local appWatcher = nil
+local manualAXPids = {}
 
 local DEBUG_LOG_FILE = os.getenv("HOME") .. "/.hammerspoon/mouse-voice-debug.log"
 
@@ -225,6 +227,65 @@ local function frontApp()
         or (hs.window.focusedWindow() and hs.window.focusedWindow():application())
 end
 
+-- Electron / Chromium 应用（如 Antigravity、VS Code、Cursor 等）在 macOS 上默认懒加载
+-- 无障碍树，刚启动时不暴露 DOM 里的 AXTextArea，导致 inEditableText 误判为非文本框。
+-- 设置 AXManualAccessibility = true 可让其主动开启并维护完整 AX 树；原生 App 不支持该属性，
+-- pcall 下无副作用。
+local function ensureManualAccessibility(app, force)
+    if not app then return false end
+    local pid = app:pid()
+    if not pid then return false end
+    if not force and manualAXPids[pid] then return false end
+
+    local ok, changed = pcall(function()
+        local axApp = hs.axuielement.applicationElement(app)
+        if not axApp then return false end
+        local before = axAttr(axApp, "AXManualAccessibility")
+        if before == nil or before == true then
+            -- nil 表示原生应用无此属性，true 表示已开启；均无需写入
+            manualAXPids[pid] = true
+            return false
+        end
+        axApp:setAttributeValue("AXManualAccessibility", true)
+        manualAXPids[pid] = true
+        log("已开启 AXManualAccessibility: app=%s (%s) pid=%d",
+            tostring(app:name()), tostring(app:bundleID()), pid)
+        return true
+    end)
+    if not ok then
+        log("开启 AXManualAccessibility 异常: %s", tostring(changed))
+        return false
+    end
+    return changed
+end
+
+local function roleChain(el, maxDepth)
+    local parts = {}
+    for _ = 1, (maxDepth or 6) do
+        if not el then break end
+        parts[#parts + 1] = tostring(axAttr(el, "AXRole"))
+        el = axAttr(el, "AXParent")
+    end
+    return #parts > 0 and table.concat(parts, "<") or "nil"
+end
+
+local function logEditableMiss(point)
+    local ok, err = pcall(function()
+        local app = frontApp()
+        local axApp = app and hs.axuielement.applicationElement(app)
+        local manual = axApp and axAttr(axApp, "AXManualAccessibility")
+        local under = hs.axuielement.systemElementAtPosition(point)
+        local sys = hs.axuielement.systemWideElement()
+        local focused = axAttr(sys, "AXFocusedUIElement")
+        log("光标下不是可编辑文本，忽略 (app=%s bundle=%s manualAX=%s under=%s focused=%s)",
+            tostring(app and app:name()), tostring(app and app:bundleID()),
+            tostring(manual), roleChain(under, 6), roleChain(focused, 6))
+    end)
+    if not ok then
+        log("光标下不是可编辑文本，忽略 (诊断异常: %s)", tostring(err))
+    end
+end
+
 local function isExcludedApp()
     local app = frontApp()
     if not app then return false end
@@ -267,9 +328,14 @@ local function onHoldReached()
         return
     end
     if REQUIRE_EDITABLE and not inEditableText(point) then
-        log("光标下不是可编辑文本，忽略")
-        reset()
-        return
+        -- 兜底：若 Electron 应用刚启动时 activated 阶段尚未就绪，此处补开一次 AXManualAccessibility
+        if ensureManualAccessibility(frontApp(), true) and inEditableText(point) then
+            log("补开 AXManualAccessibility 后命中可编辑文本")
+        else
+            logEditableMiss(point)
+            reset()
+            return
+        end
     end
 
     state = "active"
@@ -547,6 +613,19 @@ function M.init()
     end)
     tap:start()
 
+    -- 监听应用激活/启动，及时为 Electron/Chromium 类应用开启 AXManualAccessibility
+    ensureManualAccessibility(frontApp())
+    appWatcher = hs.application.watcher.new(function(_, eventType, app)
+        if eventType == hs.application.watcher.activated
+            or eventType == hs.application.watcher.launched then
+            ensureManualAccessibility(app)
+        elseif eventType == hs.application.watcher.terminated and app then
+            local pid = app:pid()
+            if pid then manualAXPids[pid] = nil end
+        end
+    end)
+    appWatcher:start()
+
     -- Hammerspoon 退出/重载前如果语音还开着，补一次点按把它关掉
     local prevShutdown = hs.shutdownCallback
     hs.shutdownCallback = function()
@@ -566,6 +645,10 @@ end
 
 function M.stop()
     M.finish("stop")
+    if appWatcher then
+        appWatcher:stop()
+        appWatcher = nil
+    end
     if tap then
         tap:stop()
         tap = nil
