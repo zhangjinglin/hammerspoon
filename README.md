@@ -71,7 +71,7 @@ swiftc -O -o bin/doubao_voice_watch bin/doubao_voice_watch.swift
 - **为什么只能黑盒调用豆包语音**：本地 ASR 模型（`asr_model.model`，约 442MB，FLUTE 容器）没有可调用的独立运行时——引擎编译在豆包主程序内且符号剥离、无导出符号、载荷混淆、无本机 API，只能通过其“免按模式”语音快捷键通道开关语音。
 - **为什么走 HID 层点按**：实测会话层合成（Hammerspoon eventtap、Fn flagsChanged 合成等）豆包不识别，必须用 `bin/hidtap` 以 `CGEventPost(kCGHIDEventTap)` 发键；合成鼠标事件同样无法触发本模块，验证需真实物理操作。Fn 键早前只在会话层合成试过并失败，HID 层实际一直没测过（2026-12-23 当天补测成立，见下）。
 - **为什么现在重新启用、且只在输入框触发**：2026-10-09 引入时因 Electron 版 OpenCode 等应用 AX 文本识别不可靠而关掉文本框门槛（任意处长按即触发），2026-10-25 整体改用 keypad 点击切换而停用；现 OpenCode 已是原生 Rust 版（单二进制、AppKit、无 Electron Framework），实测 AX 可靠，故恢复启用并重新打开门槛，非文本区长按不误触。
-- **为什么自动开启 `AXManualAccessibility`（2026-12-29）**：Electron/Chromium 应用（如 Antigravity）在 macOS 上默认懒加载无障碍树，刚启动时 `AXManualAccessibility` 为 `false`，DOM 内的 `AXTextArea` 不会暴露给系统，导致长按被误判为“光标下不是可编辑文本”。模块通过 `hs.application.watcher` 在应用启动/激活时自动对该属性为 `false` 的应用设为 `true`（原生应用返回 `nil` 自动跳过），并在长按判定落空时补设一次兜底。
+- **为什么自动开启 `AXManualAccessibility`（2026-12-29）**：Electron/Chromium 应用（如 Antigravity）在 macOS 上默认懒加载无障碍树，刚启动时 `AXManualAccessibility` 未注册或为 `false`，DOM 内的 `AXTextArea` 不会暴露给系统，导致长按被误判为“光标下不是可编辑文本”。模块在应用启动后延迟补检（1.5s / 4s）、激活时检查，并在 `leftMouseDown` 瞬间异步唤醒（抢在 300ms 长按判定前让 Chromium 建好 AX 树），确保刚打开后的第一次长按就能命中；原生应用返回 `nil` 自动跳过。
 - **阈值 300ms 的取舍**：非文本区已被门槛拦截，`holdMs` 只需区分输入框内“放光标单击”与“长按说话”；500ms 迟滞明显，故降为 300ms，若慢点击误触发可在 config 里回调 400~500ms。
 - **为什么关掉触发提示**：`hs.alert` 在点按发出的瞬间显示，比豆包语音浮窗早约 0.5s，会误导提前开口、丢掉首字；故不显示任何我方提示，以浮窗出现时刻为准。
 - **为什么有右键删选区**：听写错误多是几个字错而非整句错，整句撤销重说成本高、开键盘回退麻烦；故在焦点可编辑元素内有选区时拦截右键直接删除选区（不弹菜单），无选区放行系统菜单，由 Hammerspoon 实现、不依赖豆包。

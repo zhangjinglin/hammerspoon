@@ -104,6 +104,7 @@ local keyDown = false
 local tap = nil
 local appWatcher = nil
 local manualAXPids = {}
+local launchTimes = {}
 
 local DEBUG_LOG_FILE = os.getenv("HOME") .. "/.hammerspoon/mouse-voice-debug.log"
 
@@ -241,9 +242,17 @@ local function ensureManualAccessibility(app, force)
         local axApp = hs.axuielement.applicationElement(app)
         if not axApp then return false end
         local before = axAttr(axApp, "AXManualAccessibility")
-        if before == nil or before == true then
-            -- nil 表示原生应用无此属性，true 表示已开启；均无需写入
+        if before == true then
             manualAXPids[pid] = true
+            return false
+        end
+        if before == nil then
+            -- Electron 刚启动的头几秒内可能尚未注册该属性，10 秒内不写死缓存以便后续重试；
+            -- 超过 10 秒仍为 nil 则视为原生应用，写入缓存避免重复查询。
+            local launchedAt = launchTimes[pid]
+            if not launchedAt or (hs.timer.secondsSinceEpoch() - launchedAt) > 10 then
+                manualAXPids[pid] = true
+            end
             return false
         end
         axApp:setAttributeValue("AXManualAccessibility", true)
@@ -371,6 +380,12 @@ local function onMouseDown(event)
     end
     pressPoint = event:location()
     state = "armed"
+    -- 抢在 HOLD_MS (300ms) 前异步唤醒尚未开启 AX 树的 Electron 应用，避免首次长按落空
+    local app = frontApp()
+    local pid = app and app:pid()
+    if pid and not manualAXPids[pid] then
+        hs.timer.doAfter(0, function() ensureManualAccessibility(app) end)
+    end
     armTimer = hs.timer.doAfter(HOLD_MS / 1000, onHoldReached)
     return false
 end
@@ -616,12 +631,25 @@ function M.init()
     -- 监听应用激活/启动，及时为 Electron/Chromium 类应用开启 AXManualAccessibility
     ensureManualAccessibility(frontApp())
     appWatcher = hs.application.watcher.new(function(_, eventType, app)
-        if eventType == hs.application.watcher.activated
-            or eventType == hs.application.watcher.launched then
+        if eventType == hs.application.watcher.launched and app then
+            local pid = app:pid()
+            if pid then launchTimes[pid] = hs.timer.secondsSinceEpoch() end
+            ensureManualAccessibility(app)
+            -- Electron 渲染窗口与 AX 属性通常晚于 launched 事件 1~4 秒就绪，延迟补检
+            hs.timer.doAfter(1.5, function()
+                if app:isRunning() then ensureManualAccessibility(app) end
+            end)
+            hs.timer.doAfter(4.0, function()
+                if app:isRunning() then ensureManualAccessibility(app) end
+            end)
+        elseif eventType == hs.application.watcher.activated then
             ensureManualAccessibility(app)
         elseif eventType == hs.application.watcher.terminated and app then
             local pid = app:pid()
-            if pid then manualAXPids[pid] = nil end
+            if pid then
+                manualAXPids[pid] = nil
+                launchTimes[pid] = nil
+            end
         end
     end)
     appWatcher:start()
