@@ -164,7 +164,7 @@ local function runRepair(name, callback)
     end
 
     repairInFlight = true
-    repairTask = hs.task.new(KICK_BIN, function(exitCode, stdOut, stdErr)
+    local task = hs.task.new(KICK_BIN, function(exitCode, stdOut, stdErr)
         repairTask = nil
         repairInFlight = false
         if stopped then
@@ -191,7 +191,18 @@ local function runRepair(name, callback)
         if queued then
             runRepair(queued.name, queued.callback)
         end
-    end, { name }):start()
+    end, { name })
+
+    if task and task:start() then
+        repairTask = task
+    else
+        repairTask = nil
+        repairInFlight = false
+        print("[audio_switcher] 警告: 启动显示音频工具失败: " .. tostring(name))
+        if callback then
+            callback(false, "start_failed")
+        end
+    end
 end
 
 -- 默认输出就绪后，只修复“当前默认”的显示音频设备。
@@ -217,6 +228,9 @@ end
 
 -- 安全地设置指定设备为默认输出（带重试机制）
 local function applyDefault(name, showAlert, retryCount)
+    if stopped or screensAsleep then
+        return false
+    end
     local dev = hs.audiodevice.findOutputByName(name)
     if not dev then
         retryCount = retryCount or 0

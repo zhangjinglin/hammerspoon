@@ -15,8 +15,6 @@ function utils.autoReload()
         end
         if doReload then
             hs.reload()
-            -- 成功加载的提示（只在重载瞬间弹出）
-            hs.alert.show("Hammerspoon 配置已同步 ✅", 1.5)
         end
     end
 

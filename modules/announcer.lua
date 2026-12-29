@@ -89,11 +89,10 @@ local function speak(text)
         -- 只有仍是当前任务时才清理，避免覆盖新一次播报的看门狗
         if sayTask == t then
             sayTask = nil
-        end
-
-        if sayWatchdog then
-            sayWatchdog:stop()
-            sayWatchdog = nil
+            if sayWatchdog then
+                sayWatchdog:stop()
+                sayWatchdog = nil
+            end
         end
     end, function()
         return true
@@ -342,12 +341,12 @@ function announcer.init()
 
 
     announcer.timer = hs.timer.doEvery(
-        60,
+        15,
         function()
             local now = os.date("*t")
 
 
-            if now.hour >= 8 and now.hour < 21 then
+            if (now.hour >= 8 and now.hour < 21) or (now.hour == 21 and now.min == 0) then
                 local triggerKey = string.format(
                     "%04d-%02d-%02d-%02d-%02d",
                     now.year,

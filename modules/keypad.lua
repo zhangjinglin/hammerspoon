@@ -25,8 +25,9 @@ local MESSAGE_NAME = "keypad"
 
 -- HID 层合成(会话层合成豆包不认,项目已有 hidtap 走 CGEventPost kCGHIDEventTap)
 local HIDTAP_BIN = os.getenv("HOME") .. "/.hammerspoon/bin/hidtap"
--- 豆包语音键:与 config.mouseVoice.key 保持一致(默认右 Option)
-local VOICE_KEY_NAME = (config.mouseVoice and config.mouseVoice.key) or "rightalt"
+-- 豆包语音键(免按模式点按切换):从 config.keypad.voiceKey 读取(默认右 Option),
+-- 不再复用 config.mouseVoice.key(后者为 Fn 按住说话键,短点按豆包不响应)
+local VOICE_KEY_NAME = (config.keypad and config.keypad.voiceKey) or "rightalt"
 local VOICE_KEYCODE = (type(VOICE_KEY_NAME) == "number" and VOICE_KEY_NAME)
     or hs.keycodes.map[VOICE_KEY_NAME] or 61
 

@@ -9,6 +9,8 @@ local M = {}
 local WATCH_BIN = os.getenv("HOME") .. "/.hammerspoon/bin/doubao_voice_watch"
 
 local task = nil
+local restartTimer = nil
+local stopped = false
 local taskBuf = ""
 local voiceOn = false
 local lastVoiceOnAt = 0
@@ -61,13 +63,21 @@ local function handleLine(line)
 end
 
 local function startTask()
+    if stopped then return end
     taskBuf = ""
-    task = hs.task.new(WATCH_BIN, function(exitCode, stdOut, stdErr)
+    local t = hs.task.new(WATCH_BIN, function(exitCode, stdOut, stdErr)
+        task = nil
+        if stopped then
+            return true
+        end
         print(string.format("[doubao-voice] watcher exited(%s), restart in 1s. stderr=%s",
             tostring(exitCode), tostring(stdErr)))
-        task = nil
-        hs.timer.doAfter(1, function()
-            if task == nil then
+        if restartTimer then
+            restartTimer:stop()
+        end
+        restartTimer = hs.timer.doAfter(1, function()
+            restartTimer = nil
+            if not stopped and task == nil then
                 startTask()
             end
         end)
@@ -90,19 +100,34 @@ local function startTask()
         end
         return true
     end)
-    task:start()
+    if t and t:start() then
+        task = t
+    else
+        print("[doubao-voice] watcher 启动失败")
+    end
 end
 
 function M.start()
+    stopped = false
+    if restartTimer then
+        restartTimer:stop()
+        restartTimer = nil
+    end
     if not task then
         startTask()
     end
 end
 
 function M.stop()
+    stopped = true
+    if restartTimer then
+        restartTimer:stop()
+        restartTimer = nil
+    end
     if task then
-        task:terminate()
+        local t = task
         task = nil
+        t:terminate()
     end
 end
 
