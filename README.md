@@ -33,7 +33,7 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | `chrome_gestures.lua` | 启用 | Chrome 专属右键手势：按住右键**下→右**关闭当前标签页（`Cmd+W`），拖动时实时显示轨迹线与状态提示；普通右键单击回放菜单，不影响其他应用与 `mouse_voice` 的右键删选区 |
 | `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束 |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
-| `announcer.lua` | 启用 | 整点/半点语音报时（8:00–21:00，Tingting 中文语音），带全屏倒计时遮罩提醒起身 |
+| `announcer.lua` | 启用 | 整点/半点花样语音报时（8:00–21:00）：优先播放 `.99` 每日生成的 `edge-tts` 多音色 MP3 与台词/微动作（`/Volumes/zjl/work/announcer-daily/today.json`），未挂载时自动回退本地多时段文案池 + 多音色 `say`；全屏倒计时遮罩按早中晚换色，前 3 秒防误触 `Esc` |
 | `shortcuts.lua` | 启用 | `F1` 区域截屏并复制到剪贴板 |
 | `app_input.lua` | 注释 | 按应用自动切换输入法（当前停用，不自动管理输入法） |
 | `doubao_voice.lua` | 注释 | ~~豆包语音结束自动切 ABC~~（已停用：豆包自身会在语音结束后切回原输入法，无需 `bin/doubao_voice_watch` 监控） |
