@@ -12,7 +12,7 @@
 -- 本身保持），2026-12-23 实测窗口随 down 出现、随 up 消失。Fn 键事件早前只在会话层
 -- 合成试过并失败，HID 层没测过——这次补测成立（见 README 设计缘由）。
 -- 注意：左键事件不吞（回调返回 false），普通点击/双击/拖拽选字不受影响；
--- 唯一例外：输入框内已有选中文本时右键单击直接删除选区（不弹菜单，见 onRightMouseDown）。
+-- 右键事件已全部交由 modules/right_gestures.lua 统一处理（删除/复制/粘贴/回车/Chrome 关标签页）。
 -- 可靠性兜底：
 --  1) Fn up 幂等：多发/重发无害。MAX_HOLD_MS 超时强制松开；若 mouseUp 丢失导致
 --     状态卡在 active，下一次 mouseDown 会先补发 Fn up 再重新走长按流程；
@@ -414,164 +414,7 @@ local function onMouseDragged(event)
 end
 
 
--- 焦点可编辑元素里是否有选区文本（右键删除的判定：无选区时右键恢复系统菜单）
--- [诊断]转储元素及其子/孙元素的角色与选区属性（debug 开时用，定位 Web 界面的真实编辑元素）
-local function describeEl(el, depth)
-    if not el or depth > 2 then return "" end
-    local role = tostring(axAttr(el, "AXRole"))
-    local val = axAttr(el, "AXValue")
-    local valLen = (type(val) == "string") and (#val) or 0
-    local range = axAttr(el, "AXSelectedTextRange")
-    local rlen = (type(range) == "table") and range.length or "-"
-    local rloc = (type(range) == "table") and range.location or "-"
-    local nchar = axAttr(el, "AXNumberOfCharacters")
-    local kids = axAttr(el, "AXChildren")
-    local kidStrs = {}
-    if type(kids) == "table" then
-        for i = 1, math.min(#kids, 10) do
-            kidStrs[#kidStrs + 1] = describeEl(kids[i], depth + 1)
-        end
-    end
-    return string.format("%s(vlen=%d,r=%s/%s,n=%s)[%s]",
-        role, valLen, tostring(rloc), tostring(rlen), tostring(nchar), table.concat(kidStrs, ","))
-end
-
--- 选区状态双通道：原生文本元素有 AXSelectedText 字符串；WebKit 页面（Rune 输入框，
--- 2026-12-23 实测）不提供它，只能退到 AXSelectedTextRange 的长度。返回 hasSel, isFull, desc。
-local function selectionState(el)
-    local sel = axAttr(el, "AXSelectedText")
-    if type(sel) == "string" and sel ~= "" then
-        local val = axAttr(el, "AXValue")
-        -- 全选时放行系统菜单（浏览器地址栏点击通常全选 URL，右键意图多为复制）
-        local isFull = (type(val) == "string" and val ~= "" and sel == val)
-        return true, isFull, string.format("sel=%q", sel)
-    end
-    local range = axAttr(el, "AXSelectedTextRange")
-    local rlen = (type(range) == "table") and tonumber(range.length) or nil
-    local nchar = axAttr(el, "AXNumberOfCharacters")
-    local hasSel = (rlen ~= nil and rlen > 0)
-    local isFull = (hasSel and type(nchar) == "number" and nchar > 0 and rlen >= nchar)
-    return hasSel, isFull, string.format("rangeLen=%s nchar=%s rangeLoc=%s",
-        tostring(rlen), tostring(nchar),
-        tostring(type(range) == "table" and range.location or nil))
-end
-
-local function pointInElementFrame(el, point)
-    local pos = axAttr(el, "AXPosition")
-    local size = axAttr(el, "AXSize")
-    if type(pos) == "table" and type(size) == "table"
-        and pos.x and pos.y and size.w and size.h then
-        return point.x >= pos.x and point.y >= pos.y
-            and point.x <= pos.x + size.w and point.y <= pos.y + size.h
-    end
-    return true -- 取不到 frame 时退回只看选区
-end
-
--- 元素本身是否"可编辑且有部分选区"：true=命中可删；"full"=全选（应放行菜单）；false=不是
-local function editableSelectionHit(el, point)
-    local role = axAttr(el, "AXRole")
-    if not (role and EDITABLE_ROLES[role] and role ~= "AXSecureTextField") then
-        return false
-    end
-    local hasSel, isFull, desc = selectionState(el)
-    if not hasSel then return false end
-    if isFull then
-        log("[诊断]右键判定: 全选放行菜单 role=%s (%s)", tostring(role), desc)
-        return "full"
-    end
-    if not pointInElementFrame(el, point) then return false end
-    log("[诊断]右键判定: 命中删除 role=%s (%s)", tostring(role), desc)
-    return true
-end
-
--- 在 root 子树里广搜带选区的可编辑元素（深度≤2、节点≤60）。Web 界面里真实编辑元素
--- （AXTextArea）藏在光标节点祖先的子元素里，焦点元素甚至是个空壳 AXComboBox
--- （2026-12-23 实测日志：光标链 AXGroup 的子元素含 AXTextArea(r=40/2,n=43)）。
-local function findSelectedInSubtree(root, point)
-    local queue = { { el = root, d = 0 } }
-    local seen = 0
-    while #queue > 0 and seen < 60 do
-        local item = table.remove(queue, 1)
-        seen = seen + 1
-        local hit = editableSelectionHit(item.el, point)
-        if hit then return hit end
-        if item.d < 2 then
-            local kids = axAttr(item.el, "AXChildren")
-            if type(kids) == "table" then
-                for _, kid in ipairs(kids) do
-                    queue[#queue + 1] = { el = kid, d = item.d + 1 }
-                end
-            end
-        end
-    end
-    return false
-end
-
-local function focusedSelectedText(point)
-    -- 路径1：焦点元素及其父链
-    local sys = hs.axuielement.systemWideElement()
-    local el = axAttr(sys, "AXFocusedUIElement")
-    local chain = {}
-    for _ = 1, 4 do
-        if not el then break end
-        chain[#chain + 1] = tostring(axAttr(el, "AXRole"))
-        local hit = editableSelectionHit(el, point)
-        if hit == true then return true end
-        if hit == "full" then return false end
-        el = axAttr(el, "AXParent")
-    end
-    -- 路径2：光标元素及其祖先子树（Web 界面专用：焦点上报不可靠时兜底）
-    local cur = hs.axuielement.systemElementAtPosition(point)
-    for _ = 1, 3 do -- 实测真实 AXTextArea 在光标节点上 2 层祖先的子元素里，3 层足够且限制耗时
-        if not cur then break end
-        local hit = editableSelectionHit(cur, point)
-        if hit == true then return true end
-        if hit == "full" then return false end
-        local sub = findSelectedInSubtree(cur, point)
-        if sub == true then return true end
-        if sub == "full" then return false end
-        cur = axAttr(cur, "AXParent")
-    end
-    log("[诊断]右键判定: 未命中 焦点链=%s", table.concat(chain, "<"))
-    return false
-end
-
--- [诊断]光标下元素转储：沿父链逐层打角色与选区属性（Web 界面真实编辑元素定位用）
-local function dumpCursorChain(point)
-    local el = hs.axuielement.systemElementAtPosition(point)
-    local parts = {}
-    for i = 1, 6 do
-        if not el then break end
-        parts[#parts + 1] = describeEl(el, i == 1 and 0 or 1)
-        el = axAttr(el, "AXParent")
-    end
-    log("[诊断]光标元素链: %s", table.concat(parts, " ^ "))
-end
-
--- 选中文本时右键单击 = 直接删除选区（吞掉右键，不弹菜单）；否则放行系统菜单
-local swallowRightUp = false
-local function onRightMouseDown(event)
-    if isExcludedApp() then return false end
-    if focusedSelectedText(event:location()) then
-        swallowRightUp = true
-        hs.eventtap.keyStroke({}, "delete")
-        log("右键删除选中文本")
-        return true
-    end
-    if DEBUG then
-        local ok, err = pcall(dumpCursorChain, event:location())
-        if not ok then log("[诊断]光标转储异常: %s", tostring(err)) end
-    end
-    return false
-end
-
-local function onRightMouseUp()
-    if swallowRightUp then
-        swallowRightUp = false
-        return true
-    end
-    return false
-end
+-- [右键删选区已迁出至 modules/right_gestures.lua，此处只保留左键长按语音]
 
 function M.init()
     if not ENABLED then
@@ -597,8 +440,6 @@ function M.init()
         types.leftMouseDown,
         types.leftMouseUp,
         types.leftMouseDragged,
-        types.rightMouseDown,
-        types.rightMouseUp,
     }
     -- tap 被系统禁用时（回调超时/用户输入导致）若不监听这两个类型就永远收不到后续事件，
     -- mouseUp 也会跟着丢；监听到就立即重新启用（Hammerspoon 无自动重启用）
@@ -613,10 +454,6 @@ function M.init()
             return onMouseDown(event)
         elseif t == types.leftMouseUp then
             return onMouseUp()
-        elseif t == types.rightMouseDown then
-            return onRightMouseDown(event)
-        elseif t == types.rightMouseUp then
-            return onRightMouseUp()
         elseif (tapDisabledByTimeout and t == tapDisabledByTimeout)
             or (tapDisabledByUserInput and t == tapDisabledByUserInput) then
             log("eventtap 被系统禁用（type=%s），重新启用", tostring(t))

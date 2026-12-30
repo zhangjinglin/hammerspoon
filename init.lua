@@ -13,7 +13,8 @@ local audioSwitcher = require("modules.audio_switcher")
 -- local doubaoVoice = require("modules.doubao_voice") -- 停用：豆包已支持语音结束后自动切回原输入法，无需再监控并切 ABC
 -- local mouseGestures = require("modules.mouse_gestures") -- 停用:右键上滑/回车已被 keypad 面板取代
 local mouseVoice = require("modules.mouse_voice") -- 鼠标长按语音(左键长按说话,松开结束)
-local chromeGestures = require("modules.chrome_gestures") -- Chrome 右键手势（下→右关闭当前标签页）
+-- local chromeGestures = require("modules.chrome_gestures") -- 停用：已合并到 right_gestures
+local rightGestures = require("modules.right_gestures") -- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页）
 local keypad = require("modules.keypad")
 
 
@@ -37,8 +38,8 @@ shortcuts.init()
 -- 鼠标长按语音（左键长按 → 豆包语音输入）
 mouseVoice.init()
 
--- Chrome 右键手势（下→右关闭当前标签页，需在 mouseVoice 之后初始化）
-chromeGestures.init()
+-- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页）
+rightGestures.init()
 
 -- 菜单栏虚拟按键面板(豆包语音 / 退格 / 回车 / 屏幕键盘,可拖动)
 keypad.init()
