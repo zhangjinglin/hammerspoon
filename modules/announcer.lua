@@ -9,7 +9,7 @@ local cfg = (okCfg and config and config.announcer) or {}
 
 local DAILY_DIR = cfg.dailyDir or "/Volumes/zjl/work/announcer-daily"
 local ALLOW_STALE_DAILY = cfg.allowStaleDaily ~= false
-local OVERLAY_SECONDS = cfg.overlaySeconds or 10
+local OVERLAY_SECONDS = cfg.overlaySeconds or 30
 local ESC_GUARD_SECONDS = cfg.escGuardSeconds ~= nil and cfg.escGuardSeconds or 3
 local FALLBACK_VOICES = (type(cfg.fallbackVoices) == "table" and #cfg.fallbackVoices > 0)
     and cfg.fallbackVoices

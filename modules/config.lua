@@ -45,7 +45,7 @@ M.chromeGestures = {
 M.announcer = {
     dailyDir = "/Volumes/zjl/work/announcer-daily", -- .99 每日生成目录（Mac 侧 Samba 挂载路径）
     allowStaleDaily = true,                         -- 今天尚未生成时，是否复用最近一次的 today.json 音频
-    overlaySeconds = 10,                            -- 全屏提醒倒计时秒数
+    overlaySeconds = 30,                            -- 全屏提醒倒计时秒数
     escGuardSeconds = 3,                            -- 前 N 秒禁用 Esc 防手滑秒关（设为 0 则随时可按 Esc）
     fallbackVoices = { "Tingting", "Meijia" },      -- 本地 say 兜底时轮换的系统中文音色
 }
