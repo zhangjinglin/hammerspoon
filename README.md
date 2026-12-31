@@ -31,7 +31,8 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | --- | --- | --- |
 | `mouse_gestures.lua` | 注释 | 右键鼠标手势：按住右键**上滑** = 显示/隐藏键盘显示程序（Keyboard Viewer），**下滑** = Return；普通右键点击仍正常弹出菜单(已被 keypad 面板取代) |
 | `chrome_gestures.lua` | 注释 | ~~Chrome 专属右键手势~~（已合并到 `right_gestures.lua`） |
-| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
+| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 选中内容问 OpenCode。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
+| `selection_ask.lua` | 启用 | Chrome 选中快问：右键 `↑→` 抓取选中文字发给 OpenCode 后台运行（默认模型 `workbuddy-ai/kimi-k3.2-flash`），悬浮小窗流式显示答案；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
 | `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束（右键删选区已迁入 `right_gestures.lua`） |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点花样语音报时（8:00–21:00）：优先播放 `.99` 每日生成的 `edge-tts` 多音色 MP3 与台词/微动作（`/Volumes/zjl/work/announcer-daily/today.json`），未挂载时自动回退本地多时段文案池 + 多音色 `say`；全屏倒计时遮罩按早中晚换色，前 3 秒防误触 `Esc` |
@@ -49,6 +50,15 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | `test.lua` | 调试 | 开发调试用，勿启用 |
 
 启用/禁用模块：编辑 `init.lua`，取消对应行的注释即可。
+
+## 选中快问（selection_ask）
+
+在 Chrome 里选中文字 → 按住右键画 **上 → 右**（胶囊变绿显示「↑→ 问 OpenCode」）松开 → 鼠标附近弹出深色小窗，流式显示 OpenCode 的回答。
+
+- **追问**：小窗底部输入框打字回车（点输入框会强制聚焦，不抢跑输入到别的应用），带着上一次返回的 `sessionID` 继续同一轮对话；点「新话题」或 `hammerspoon://selectionask?followup=...` 也可调用。
+- **关闭**：按 `Esc` 或右上角 `✕`；首次弹出后焦点会还给 Chrome，不打扰继续看网页，需要打字时再点小窗输入框。
+- **剪贴板**：通过短暂 `Cmd+C` 读取选区，读到后 0.1s 恢复原有文本剪贴板；右键手势事件被拦截不发给 Chrome，不会取消网页选区。
+- **设计缘由**：选中内容发去问 OpenCode 时切窗口很打断心流；用 `hs.task` 直接跑 `/Applications/OpenCode.app/Contents/Resources/opencode-cli run --format json`（不带 `-m` 即沿用 `opencode.jsonc` 的默认模型），不走 GUI 抢焦点，约 3 秒出结果。小窗用无边框 `hs.webview` + `hs.urlevent`（绑定 `selectionAsk`）方便脚本测试与外部调用。手势挂在当前生效的 `right_gestures.lua`（旧 `chrome_gestures.lua` 已停用合并）。
 
 ## 豆包语音监控编译
 

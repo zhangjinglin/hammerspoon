@@ -44,6 +44,15 @@ M.rightGestures = {
     debug = false,                        -- true 则在控制台打印轨迹日志
 }
 
+-- 选中快问（modules/selection_ask.lua）：Chrome 里右键 ↑→ 把选中内容发给 OpenCode，小窗流式显示答案
+M.selectionAsk = {
+    cliPath = "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+    model = nil,                          -- nil 用 OpenCode 默认模型（当前 workbuddy-ai/kimi-k3.2-flash），也可写 "provider/model"
+    timeoutSec = 180,                     -- 单次回答超时秒数
+    width = 560,
+    height = 460,
+}
+
 -- 半小时花样报时（modules/announcer.lua）
 M.announcer = {
     dailyDir = "/Volumes/zjl/work/announcer-daily", -- .99 每日生成目录（Mac 侧 Samba 挂载路径）

@@ -8,6 +8,7 @@
 --   ↓ 下滑（全局）                  -> 粘贴（Cmd+V）
 --   → 右滑（全局）                  -> 回车（Return）
 --   ↓→ 下再右（仅 Chrome）          -> 关闭当前标签页（Cmd+W）
+--   ↑→ 上再右（仅 Chrome）          -> 选中内容问 OpenCode，结果弹小窗（modules/selection_ask.lua）
 --
 -- 说明：
 -- 1) macOS 的右键菜单在 rightMouseDown 时弹出，因此按下时先拦截；松开时若位移未超过
@@ -217,6 +218,14 @@ local GESTURES = {
         chromeOnly = true,
         multiSegment = true,
     },
+    UR = {
+        label = "↑→ 问 OpenCode",
+        pillW = 134,
+        destructive = false,
+        chromeOnly = true,
+        multiSegment = true,
+        action = "selectionAsk",
+    },
 }
 
 local function matchGesture(p)
@@ -414,6 +423,11 @@ local function fireGesture(gesture, seq)
     hs.timer.doAfter(0, function()
         if gesture.chromeOnly and not isChromeFrontmost() then
             log("松开时 Chrome 已不在前台，跳过 %s", seq)
+            return
+        end
+        if gesture.action == "selectionAsk" then
+            require("modules.selection_ask").askFromSelection()
+            log("触发手势 %s -> 选中内容问 OpenCode", seq)
             return
         end
         hs.eventtap.keyStroke(gesture.mods, gesture.key, 0)
