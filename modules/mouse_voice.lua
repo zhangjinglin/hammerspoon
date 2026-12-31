@@ -214,6 +214,11 @@ end
 
 local function inEditableText(point)
     local ok, result = pcall(function()
+        -- 快问小窗（hs.webview/WKWebView）不向系统暴露内部 input 的 AX 角色，按输入框区域精确放行
+        local okSA, sa = pcall(require, "modules.selection_ask")
+        if okSA and sa and type(sa.isInputArea) == "function" and sa.isInputArea(point) then
+            return true
+        end
         return (editableElementUnder(point) ~= nil) or (focusedEditable() ~= nil)
     end)
     if not ok then

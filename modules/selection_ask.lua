@@ -56,6 +56,7 @@ local statusText = ""
 local turns = {} -- { { q = "...", a = "...", err = false }, ... }
 local uiDirty = false
 local pageReady = false
+local inputFocused = false
 
 local function log(fmt, ...)
     print(string.format("[selection-ask] " .. fmt, ...))
@@ -194,6 +195,9 @@ document.getElementById('send').addEventListener('click', submitFollowup);
 document.getElementById('q').addEventListener('keydown', function(e){
   if (e.key === 'Enter') submitFollowup();
 });
+var qEl = document.getElementById('q');
+qEl.addEventListener('focus', function(){ send({ action: 'inputFocus', focused: true }); });
+qEl.addEventListener('blur', function(){ send({ action: 'inputFocus', focused: false }); });
 document.getElementById('closebtn').addEventListener('click', function(e){
   e.stopPropagation(); send({ action: 'close' });
 });
@@ -220,6 +224,8 @@ local function ensureWindow()
             syncUI()
         elseif body.action == "followup" and type(body.text) == "string" and body.text ~= "" then
             M.askFollowup(body.text)
+        elseif body.action == "inputFocus" then
+            inputFocused = (body.focused == true)
         elseif body.action == "close" then
             M.hide()
         elseif body.action == "newchat" then
@@ -278,8 +284,12 @@ local function ensureWindow()
                         end)
                         return true
                     end
-                    -- 底部输入框区域：激活本应用并强制聚焦输入框
+                    -- 底部输入框区域：仅在尚未聚焦时接管点击以强制聚焦（防串台）；
+                    -- 已聚焦后原样放行事件，保证拖拽选词及 mouse_voice 长按语音可正常收到 down/up。
                     if p.y >= f.y + f.h - 50 then
+                        if inputFocused then
+                            return false
+                        end
                         local hsApp = hs.application.get(hs.processInfo.bundleID)
                         if hsApp then hsApp:activate() end
                         wv:bringToFront()
@@ -362,6 +372,7 @@ function M.show(opts)
 end
 
 function M.hide()
+    inputFocused = false
     if currentTask then killCurrentTask() end
     running = false
     if statusKind == "thinking" then
@@ -711,6 +722,15 @@ end
 
 function M.getFrame()
     return wv and wv:frame() or nil
+end
+
+-- 供 mouse_voice 判定：点是否落在小窗底部输入框内（不含右下角发送按钮）
+-- hs.webview 的 WKWebView 不向系统暴露内部 <input> 的 AXTextField 角色，需用此几何判定补充
+function M.isInputArea(point)
+    if not visible or not wv or not point then return false end
+    local f = wv:frame()
+    return point.x >= f.x + 8 and point.x <= f.x + f.w - 74
+        and point.y >= f.y + f.h - 50 and point.y <= f.y + f.h - 4
 end
 
 -- 供控制台调试：selask.status()

@@ -60,9 +60,10 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 - **有选区问选区**：选中文字时把选中的文字发去解答。
 - **无选区问当前页面**：页面上没有选中文字时，自动通过 `Cmd+L` → `Cmd+C` → `Esc` 读取当前地址栏 URL 并退出地址栏焦点，把「阅读并总结当前网页」的请求发给 OpenCode（卡片标签显示「当前页面」）。
 
-- **追问**：小窗底部输入框打字回车（点输入框会强制聚焦，不抢跑输入到别的应用），带着上一次返回的 `sessionID` 继续同一轮对话；点「新话题」或 `hammerspoon://selectionask?followup=...` 也可调用。
+- **追问**：小窗底部输入框打字回车（未聚焦时点一下会强制聚焦，不抢跑输入到别的应用），带着上一次返回的 `sessionID` 继续同一轮对话；也支持在输入框里**长按左键用豆包语音输入**（松手结束，文字直接上屏到输入框，回车发送）；点「新话题」或 `hammerspoon://selectionask?followup=...` 也可调用。
 - **关闭**：按 `Esc` 或右上角 `✕`；首次弹出后焦点会还给 Chrome，不打扰继续看网页，需要打字时再点小窗输入框。
 - **剪贴板**：通过短暂 `Cmd+C` 读取选区，读到后 0.1s 恢复原有文本剪贴板；右键手势事件被拦截不发给 Chrome，不会取消网页选区。
+- **为什么小窗里长按左键也能触发豆包语音（2026-12-31）**：有两个叠加障碍：①小窗为避免首次点击串台，接管并吞掉了输入框的 `leftMouseDown`，排在后面的 `mouse_voice` eventtap 收不到按下、无法开始 300ms 长按计时；②`hs.webview`（WKWebView）不向系统暴露内部 `<input>` 的 `AXTextField` 角色（实测 `AXManualAccessibility`/`AXEnhancedUserInterface` 开启后角色链仍为空），`mouse_voice` 的 `inEditableText` 检查过不了。解法：输入框**未聚焦时**才接管点击强制聚焦，**已聚焦后**原样放行 down/up/drag（顺带恢复框内拖拽选词）；`selection_ask` 提供 `isInputArea(point)` 按底部输入框几何区域精确判定（排除右侧发送按钮），`mouse_voice.inEditableText` 优先查它。实测长按弹出豆包声波条、松开正常结束上屏。
 - **设计缘由**：选中内容发去问 OpenCode 时切窗口很打断心流；用 `hs.task` 直接跑 `/Applications/OpenCode.app/Contents/Resources/opencode-cli run --format json`（不带 `-m` 即沿用 `opencode.jsonc` 的默认模型），不走 GUI 抢焦点，约 3 秒出结果。小窗用无边框 `hs.webview` + `hs.urlevent`（绑定 `selectionAsk`）方便脚本测试与外部调用。手势挂在当前生效的 `right_gestures.lua`（旧 `chrome_gestures.lua` 已停用合并）。
 
 ## 豆包语音监控编译
