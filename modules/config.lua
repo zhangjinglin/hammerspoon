@@ -44,10 +44,12 @@ M.rightGestures = {
     debug = false,                        -- true 则在控制台打印轨迹日志
 }
 
--- 选中快问（modules/selection_ask.lua）：Chrome 里右键 ↑→ 把选中内容发给 OpenCode，小窗流式显示答案
+-- 选中快问（modules/selection_ask.lua）：Chrome 里右键 ↑→ 发给 OpenCode，小窗流式显示答案
+-- 有选区问选中的文字；无选区自动复制地址栏 URL，询问当前网页的内容
 M.selectionAsk = {
     cliPath = "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
     model = nil,                          -- nil 用 OpenCode 默认模型（当前 workbuddy-ai/kimi-k3.2-flash），也可写 "provider/model"
+    workDir = os.getenv("HOME") .. "/work/selection-ask", -- 快问专用 OpenCode 项目目录，会话统一归到这里
     timeoutSec = 180,                     -- 单次回答超时秒数
     width = 560,
     height = 460,

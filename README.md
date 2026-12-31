@@ -31,8 +31,8 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | --- | --- | --- |
 | `mouse_gestures.lua` | 注释 | 右键鼠标手势：按住右键**上滑** = 显示/隐藏键盘显示程序（Keyboard Viewer），**下滑** = Return；普通右键点击仍正常弹出菜单(已被 keypad 面板取代) |
 | `chrome_gestures.lua` | 注释 | ~~Chrome 专属右键手势~~（已合并到 `right_gestures.lua`） |
-| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 选中内容问 OpenCode。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
-| `selection_ask.lua` | 启用 | Chrome 选中快问：右键 `↑→` 抓取选中文字发给 OpenCode 后台运行（默认模型 `workbuddy-ai/kimi-k3.2-flash`），悬浮小窗流式显示答案；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
+| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 问 OpenCode（有选区问选区，无选区问当前网页）。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
+| `selection_ask.lua` | 启用 | Chrome 快问：右键 `↑→` 抓取选中文字（无选区则抓当前页 URL）发给 OpenCode 后台运行（默认模型 `workbuddy-ai/kimi-k3.2-flash`，工作目录固定在 `~/work/selection-ask` 独立项目），悬浮小窗流式显示答案；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
 | `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束（右键删选区已迁入 `right_gestures.lua`） |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点花样语音报时（8:00–21:00）：优先播放 `.99` 每日生成的 `edge-tts` 多音色 MP3 与台词/微动作（`/Volumes/zjl/work/announcer-daily/today.json`），未挂载时自动回退本地多时段文案池 + 多音色 `say`；全屏倒计时遮罩按早中晚换色，前 3 秒防误触 `Esc` |
@@ -53,7 +53,12 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 
 ## 选中快问（selection_ask）
 
-在 Chrome 里选中文字 → 按住右键画 **上 → 右**（胶囊变绿显示「↑→ 问 OpenCode」）松开 → 鼠标附近弹出深色小窗，流式显示 OpenCode 的回答。
+在 Chrome 里按住右键画 **上 → 右**（胶囊变绿显示「↑→ 问 OpenCode」）松开 → 鼠标附近弹出深色小窗，流式显示 OpenCode 的回答。
+
+- **记录归档位置**：快问后台运行的工作目录固定为 `~/work/selection-ask`（可在 `config.selectionAsk.workDir` 改），因此所有快问会话在 OpenCode 左侧统一归到 `selection-ask` 独立项目下，不混进 `.hammerspoon`；会话标题由 OpenCode 按问题内容自动生成，不再统一叫「选中快问」。
+
+- **有选区问选区**：选中文字时把选中的文字发去解答。
+- **无选区问当前页面**：页面上没有选中文字时，自动通过 `Cmd+L` → `Cmd+C` → `Esc` 读取当前地址栏 URL 并退出地址栏焦点，把「阅读并总结当前网页」的请求发给 OpenCode（卡片标签显示「当前页面」）。
 
 - **追问**：小窗底部输入框打字回车（点输入框会强制聚焦，不抢跑输入到别的应用），带着上一次返回的 `sessionID` 继续同一轮对话；点「新话题」或 `hammerspoon://selectionask?followup=...` 也可调用。
 - **关闭**：按 `Esc` 或右上角 `✕`；首次弹出后焦点会还给 Chrome，不打扰继续看网页，需要打字时再点小窗输入框。

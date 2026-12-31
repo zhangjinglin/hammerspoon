@@ -18,6 +18,7 @@ local PANEL_W        = config.width or 560
 local PANEL_H        = config.height or 460
 local MESSAGE_NAME   = "selectionAsk"
 local DRAG_BAR_H     = 34
+local WORK_DIR       = config.workDir or (os.getenv("HOME") .. "/work/selection-ask")
 
 local PROMPT_TEMPLATE = config.promptTemplate or (
     "我在浏览器里选中了一段内容，请帮我快速解答。\n"
@@ -25,6 +26,15 @@ local PROMPT_TEMPLATE = config.promptTemplate or (
     .. "如果是名词、概念或一段话，用中文大白话解释清楚它是什么、什么意思。"
     .. "先直接给结论或答案，默认控制在 300 字以内，确实复杂再适度展开，不要使用表格。\n\n"
     .. "选中的内容：\n%s"
+)
+
+local PAGE_PROMPT_TEMPLATE = config.pagePromptTemplate or (
+    "这是我在 Chrome 浏览器里正在看的网页，请帮我快速总结这个页面讲了什么。\n"
+    .. "页面网址：%s\n\n"
+    .. "规则：用 webfetch 工具获取网页内容（最多抓取 1~2 次，不要做多轮深度探索，不要再去逐个查它附带的其他链接）。"
+    .. "抓取完成后直接给出最终总结，不要输出‘我先试着…’之类的过程解说。用中文大白话回答："
+    .. "1) 这个页面主要是什么内容；2) 最核心的 2~4 个要点。总长度 300 字以内，不要使用表格。"
+    .. "如果抓不到正文（例如需要登录），如实说一句抓不到正文，再根据网址客观说明是什么页面即可，不要编造。\n"
 )
 
 local ucc = nil
@@ -166,7 +176,7 @@ window.renderState = function(s){
   for (var i = 0; i < turns.length; i++) {
     var t = turns[i];
     var isLast = (i === turns.length - 1);
-    html += '<div class="turn"><div class="q"><div class="qlabel">' + (t.followup ? '追问' : '选中内容') + '</div>'
+    html += '<div class="turn"><div class="q"><div class="qlabel">' + (t.followup ? '追问' : (t.page ? '当前页面' : '选中内容')) + '</div>'
          + esc(t.q) + '</div><div class="a' + (t.err ? ' err' : '') + '">'
          + (t.a ? md(t.a) : '') + (isLast && s.running ? '<span class="cursor"></span>' : '') + '</div></div>';
   }
@@ -382,7 +392,15 @@ local function parseJsonLine(line)
     if type(obj.sessionID) == "string" and obj.sessionID ~= "" then
         sessionID = obj.sessionID
     end
-    if obj.type == "text" and type(obj.part) == "table" and type(obj.part.text) == "string" then
+    if obj.type == "step_start" then
+        -- 工具调用阶段可能有多步，清空上一阶段的过程解说，只保留最终回答文本
+        local cur = turns[#turns]
+        if cur and cur.a ~= "" and cur.stepCount and cur.stepCount > 0 then
+            cur.a = ""
+            scheduleSync()
+        end
+        if cur then cur.stepCount = (cur.stepCount or 0) + 1 end
+    elseif obj.type == "text" and type(obj.part) == "table" and type(obj.part.text) == "string" then
         local cur = turns[#turns]
         if cur then cur.a = cur.a .. obj.part.text end
         scheduleSync()
@@ -434,7 +452,8 @@ local function runOpenCode(prompt, isFollowup)
 
     local myRun = runSeq -- killCurrentTask 刚递增过，本次运行就用当前序号
 
-    local args = { "run", "--format", "json", "--title", "选中快问" }
+    -- 不固定 --title，交给 OpenCode 按问题内容自动生成会话标题，方便在项目里查找
+    local args = { "run", "--format", "json" }
     if sessionID and isFollowup then
         args[#args + 1] = "--session"
         args[#args + 1] = sessionID
@@ -510,7 +529,10 @@ local function runOpenCode(prompt, isFollowup)
     end, args)
 
     currentTask = task
-    log("启动任务 prompt=%s args=%s", prompt:sub(1, 40), table.concat(args, " | "):sub(1, 120))
+    -- 指定独立工作目录：所有快问会话统一归入 OpenCode 的 selection-ask 项目，不污染 .hammerspoon
+    os.execute('mkdir -p "' .. WORK_DIR .. '"')
+    pcall(function() task:setWorkingDirectory(WORK_DIR) end)
+    log("启动任务 workDir=%s prompt=%s", WORK_DIR, prompt:sub(1, 40))
     local started, startErr = pcall(function() task:start() end)
     if started and task then pcall(function() task:closeInput() end) end
     if not started then log("task start pcall failed: %s", tostring(startErr)) end
@@ -572,36 +594,88 @@ function M.askFollowup(text)
     runOpenCode(trimmed, true)
 end
 
--- 通过临时 Cmd+C 抓取选中文本，拿到后恢复旧剪贴板文本
+-- 无选区时询问当前页面：通过 Cmd+L + Cmd+C 复制地址栏 URL，再 Esc 退回网页
+function M.askCurrentPage(oldText, restoreClip)
+    if escHotkey then escHotkey:disable() end
+    hs.timer.doAfter(0.08, function()
+        hs.eventtap.keyStroke({ "cmd" }, "l", 0)
+        local before2 = hs.pasteboard.changeCount()
+        hs.timer.doAfter(0.12, function()
+            hs.eventtap.keyStroke({ "cmd" }, "c", 0)
+            local n = 0
+            local p2
+            p2 = hs.timer.doEvery(0.03, function()
+                n = n + 1
+                local changed = hs.pasteboard.changeCount() ~= before2
+                if changed or n >= 12 then
+                    p2:stop()
+                    local url = changed and hs.pasteboard.getContents() or nil
+                    -- 退出地址栏聚焦回到网页（发 Esc 前确保全局 Esc 热键处于禁用态，避免误关小窗）
+                    hs.eventtap.keyStroke({}, "escape", 0)
+                    hs.timer.doAfter(0.05, function()
+                        if visible and escHotkey then escHotkey:enable() end
+                        restoreClip()
+                        if type(url) == "string" and url:match("^https?://") then
+                            M.askPage(url)
+                        else
+                            hs.alert.show("未能获取当前页面地址", 1.2)
+                            log("未能获取当前页面 URL: %s", tostring(url))
+                        end
+                    end)
+                end
+            end)
+        end)
+    end)
+end
+
+function M.askPage(url)
+    if type(url) ~= "string" or url == "" then return end
+    local front = hs.application.frontmostApplication()
+    if front and front:bundleID() ~= hs.processInfo.bundleID then
+        originApp = front
+    end
+    runOpenCode(string.format(PAGE_PROMPT_TEMPLATE, url), false)
+    turns[#turns].q = url
+    turns[#turns].page = true
+    syncUI()
+end
+
+-- 通过临时 Cmd+C 抓取选中文本（拿到后恢复旧剪贴板文本）；无选区则询问当前地址栏所在页面
 function M.askFromSelection()
     local front = hs.application.frontmostApplication()
     if front and front:bundleID() ~= hs.processInfo.bundleID then
         originApp = front
     end
-    local oldChange = hs.pasteboard.changeCount()
     local oldText = hs.pasteboard.getContents()
-    local attempts = 0
+    local function restoreClip()
+        if type(oldText) == "string" then
+            hs.timer.doAfter(0.08, function()
+                hs.pasteboard.setContents(oldText)
+            end)
+        end
+    end
 
     hs.timer.doAfter(0.05, function()
+        local before = hs.pasteboard.changeCount()
         hs.eventtap.keyStroke({ "cmd" }, "c", 0)
+        local attempts = 0
         local poll
         poll = hs.timer.doEvery(0.03, function()
             attempts = attempts + 1
-            local curChange = hs.pasteboard.changeCount()
-            if curChange ~= oldChange or attempts >= 12 then
+            local changed = hs.pasteboard.changeCount() ~= before
+            if changed then
                 poll:stop()
-                local copied = (curChange ~= oldChange) and hs.pasteboard.getContents() or nil
-                if type(oldText) == "string" then
-                    hs.timer.doAfter(0.1, function()
-                        hs.pasteboard.setContents(oldText)
-                    end)
-                end
+                local copied = hs.pasteboard.getContents()
+                restoreClip()
                 if type(copied) == "string" and copied:match("%S") then
                     M.askText(copied)
                 else
-                    hs.alert.show("未读到选中文本，请先选中一段文字", 1.2)
-                    log("未读取到选中文本")
+                    M.askCurrentPage(oldText, restoreClip)
                 end
+            elseif attempts >= 12 then
+                poll:stop()
+                -- 无选区：转入读取当前页面 URL
+                M.askCurrentPage(oldText, restoreClip)
             end
         end)
     end)
