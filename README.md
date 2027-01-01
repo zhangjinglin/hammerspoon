@@ -31,8 +31,9 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | --- | --- | --- |
 | `mouse_gestures.lua` | 注释 | 右键鼠标手势：按住右键**上滑** = 显示/隐藏键盘显示程序（Keyboard Viewer），**下滑** = Return；普通右键点击仍正常弹出菜单(已被 keypad 面板取代) |
 | `chrome_gestures.lua` | 注释 | ~~Chrome 专属右键手势~~（已合并到 `right_gestures.lua`） |
-| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 问 OpenCode（有选区问选区，无选区问当前网页）。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
+| `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 问 OpenCode（小窗）、`↑←` 问 Gemini APP（自动抓 X 推文正文）。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
 | `selection_ask.lua` | 启用 | Chrome 快问：右键 `↑→` 抓取选中文字（无选区则抓当前页 URL）发给 OpenCode 后台运行（模型默认 `auto` 跟随 OpenCode 界面最近选用的模型含推理档位，可在 `config.selectionAsk.model` 写死；工作目录固定在 `~/work/selection-ask` 独立项目），悬浮小窗流式显示答案（标题栏蓝色标签实时显示当前所用模型，正文字号默认 16px、可用 `config.selectionAsk.fontSize` 调整）；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
+| `gemini_ask.lua` | 启用 | Chrome 问 Gemini APP：右键 `↑←` 抓取选中文字（无选区则抓当前页 URL），遇到 X（Twitter）推文链接时先本地调 `api.fxtwitter.com` 拉取推文正文（含 X Article 长文与引用推文）绕过登录墙，随后通过 `selectMenuItem` 调 `File → Open Mini Chat` 呼出迷你浮窗 + `File → New Chat` 开新对话并自动粘贴回车发送（带前台应用校验防串台）；剪贴板事后自动还原。支持 `hammerspoon://geminiask?text=...` 或 `?url=...` 触发 |
 | `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束（右键删选区已迁入 `right_gestures.lua`） |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点花样语音报时（8:00–21:00）：优先播放 `.99` 每日生成的 `edge-tts` 多音色 MP3 与台词/微动作（`/Volumes/zjl/work/announcer-daily/today.json`），未挂载时自动回退本地多时段文案池 + 多音色 `say`；全屏倒计时遮罩按早中晚换色，前 3 秒防误触 `Esc` |
@@ -65,6 +66,13 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 - **剪贴板**：通过短暂 `Cmd+C` 读取选区，读到后 0.1s 恢复原有文本剪贴板；右键手势事件被拦截不发给 Chrome，不会取消网页选区。
 - **为什么小窗里长按左键也能触发豆包语音（2026-12-31）**：有两个叠加障碍：①小窗为避免首次点击串台，接管并吞掉了输入框的 `leftMouseDown`，排在后面的 `mouse_voice` eventtap 收不到按下、无法开始 300ms 长按计时；②`hs.webview`（WKWebView）不向系统暴露内部 `<input>` 的 `AXTextField` 角色（实测 `AXManualAccessibility`/`AXEnhancedUserInterface` 开启后角色链仍为空），`mouse_voice` 的 `inEditableText` 检查过不了。解法：输入框**未聚焦时**才接管点击强制聚焦，**已聚焦后**原样放行 down/up/drag（顺带恢复框内拖拽选词）；`selection_ask` 提供 `isInputArea(point)` 按底部输入框几何区域精确判定（排除右侧发送按钮），`mouse_voice.inEditableText` 优先查它。实测长按弹出豆包声波条、松开正常结束上屏。
 - **设计缘由**：选中内容发去问 OpenCode 时切窗口很打断心流；用 `hs.task` 直接跑 `/Applications/OpenCode.app/Contents/Resources/opencode-cli run --format json`（不带 `-m` 即沿用 `opencode.jsonc` 的默认模型），不走 GUI 抢焦点，约 3 秒出结果。小窗用无边框 `hs.webview` + `hs.urlevent`（绑定 `selectionAsk`）方便脚本测试与外部调用。手势挂在当前生效的 `right_gestures.lua`（旧 `chrome_gestures.lua` 已停用合并）。
+
+## 问 Gemini APP（gemini_ask）
+
+在 Chrome 里按住右键画 **上 → 左**（胶囊变绿显示「↑← 问 Gemini」）松开 → 自动激活 Gemini APP、开新对话、粘贴并直接回车发送。
+
+- **重点解决 X（Twitter）读不到链接的问题**：Gemini 云端抓不到 X 的登录墙内容；当当前地址栏（或选中的文本）是 `x.com` / `twitter.com` 推文链接时，模块先在本地异步调用 `api.fxtwitter.com` 拉取推文作者、正文、X Article 长文及引用推文，拼成纯文本后再贴给 Gemini APP。
+- **唤起方式**：默认 `mode = "minichat"`，直接调用原生菜单 `File → Open Mini Chat` + `File → New Chat`（`⌘⇧O`）打开迷你浮窗并开新对话（比模拟 `Option+Space` 稳，且粘贴前强制校验前台必须是 Gemini，防止串台到 Chrome）；如需改切主窗口可在 `config.geminiAsk.mode` 改为 `"main"`。
 
 ## 豆包语音监控编译
 

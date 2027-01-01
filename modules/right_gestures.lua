@@ -9,6 +9,7 @@
 --   → 右滑（全局）                  -> 回车（Return）
 --   ↓→ 下再右（仅 Chrome）          -> 关闭当前标签页（Cmd+W）
 --   ↑→ 上再右（仅 Chrome）          -> 选中内容问 OpenCode，结果弹小窗（modules/selection_ask.lua）
+--   ↑← 上再左（仅 Chrome）          -> 选中内容/当前推文问 Gemini APP（modules/gemini_ask.lua）
 --
 -- 说明：
 -- 1) macOS 的右键菜单在 rightMouseDown 时弹出，因此按下时先拦截；松开时若位移未超过
@@ -226,6 +227,14 @@ local GESTURES = {
         multiSegment = true,
         action = "selectionAsk",
     },
+    UL = {
+        label = "↑← 问 Gemini",
+        pillW = 122,
+        destructive = false,
+        chromeOnly = true,
+        multiSegment = true,
+        action = "geminiAsk",
+    },
 }
 
 local function matchGesture(p)
@@ -428,6 +437,11 @@ local function fireGesture(gesture, seq)
         if gesture.action == "selectionAsk" then
             require("modules.selection_ask").askFromSelection()
             log("触发手势 %s -> 选中内容问 OpenCode", seq)
+            return
+        end
+        if gesture.action == "geminiAsk" then
+            require("modules.gemini_ask").askFromSelection()
+            log("触发手势 %s -> 选中内容/推文问 Gemini", seq)
             return
         end
         hs.eventtap.keyStroke(gesture.mods, gesture.key, 0)

@@ -14,8 +14,9 @@ local audioSwitcher = require("modules.audio_switcher")
 -- local mouseGestures = require("modules.mouse_gestures") -- 停用:右键上滑/回车已被 keypad 面板取代
 local mouseVoice = require("modules.mouse_voice") -- 鼠标长按语音(左键长按说话,松开结束)
 -- local chromeGestures = require("modules.chrome_gestures") -- 停用：已合并到 right_gestures
-local rightGestures = require("modules.right_gestures") -- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页 / ↑→ 选中快问）
+local rightGestures = require("modules.right_gestures") -- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页 / ↑→ 问 OpenCode / ↑← 问 Gemini）
 local selectionAsk = require("modules.selection_ask") -- Chrome 选中内容问 OpenCode 的小窗
+local geminiAsk = require("modules.gemini_ask") -- Chrome 选中内容/推文问 Gemini APP
 local keypad = require("modules.keypad")
 
 
@@ -39,8 +40,9 @@ shortcuts.init()
 -- 鼠标长按语音（左键长按 → 豆包语音输入）
 mouseVoice.init()
 
--- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页）
+-- 全局右键手势（←删 ↑复制 ↓粘贴 →回车，Chrome ↓→ 关标签页 / ↑→ 问 OpenCode / ↑← 问 Gemini）
 selectionAsk.init()
+geminiAsk.init()
 rightGestures.init()
 
 -- 菜单栏虚拟按键面板(豆包语音 / 退格 / 回车 / 屏幕键盘,可拖动)

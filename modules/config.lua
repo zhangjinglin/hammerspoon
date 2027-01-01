@@ -56,6 +56,22 @@ M.selectionAsk = {
     fontSize = 16,                        -- 回复正文字号（点）
 }
 
+-- 选中/推文快问 Gemini APP（modules/gemini_ask.lua）：Chrome 里右键 ↑← 唤起 Gemini 自动粘贴发送
+-- 遇到 X (Twitter) 推文链接时自动通过 FxTwitter API 拉取正文（含长文与引用推文）再发送
+M.geminiAsk = {
+    bundleID = "com.google.GeminiMacOS",
+    mode = "minichat",                    -- "minichat"=调菜单 File > Open Mini Chat 呼出迷你浮窗；"main"=调菜单 File > Open App 激活主窗口
+    minichatMods = { "alt" },             -- 兜底用：菜单项不可用时的全局快捷键修饰键
+    minichatKey = "space",                -- 兜底用：菜单项不可用时的全局快捷键按键
+    afterMinichatDelay = 0.35,            -- 呼出浮窗后等待就绪时间（秒）
+    newChat = true,                       -- 发送前先调菜单 File > New Chat (Cmd+Shift+O) 开新对话
+    autoSend = true,                      -- 粘贴后自动回车发送
+    afterActivateDelay = 0.15,            -- main 模式激活 Gemini 后等待时间（秒）
+    afterNewChatDelay = 0.30,             -- 开新对话后等待输入框就绪时间（秒）
+    afterPasteDelay = 0.22,               -- 粘贴后等待回车发送时间（秒）
+    debug = false,
+}
+
 -- 半小时花样报时（modules/announcer.lua）
 M.announcer = {
     dailyDir = "/Volumes/zjl/work/announcer-daily", -- .99 每日生成目录（Mac 侧 Samba 挂载路径）
