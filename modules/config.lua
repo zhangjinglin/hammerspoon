@@ -48,11 +48,12 @@ M.rightGestures = {
 -- 有选区问选中的文字；无选区自动复制地址栏 URL，询问当前网页的内容
 M.selectionAsk = {
     cliPath = "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
-    model = nil,                          -- nil 用 OpenCode 默认模型（当前 workbuddy-ai/kimi-k3.2-flash），也可写 "provider/model"
+    model = "auto",                       -- "auto"=跟随 OpenCode 界面最近选用的模型(含推理档位)；也可写死如 "workbuddy/kimi-k3.2-flash#medium"；""=用 opencode.jsonc 默认
     workDir = os.getenv("HOME") .. "/work/selection-ask", -- 快问专用 OpenCode 项目目录，会话统一归到这里
     timeoutSec = 180,                     -- 单次回答超时秒数
-    width = 560,
-    height = 460,
+    width = 620,
+    height = 500,
+    fontSize = 16,                        -- 回复正文字号（点）
 }
 
 -- 半小时花样报时（modules/announcer.lua）

@@ -12,13 +12,14 @@ local M = {}
 local config = require("modules.config").selectionAsk or {}
 
 local CLI_PATH       = config.cliPath or "/Applications/OpenCode.app/Contents/Resources/opencode-cli"
-local MODEL          = config.model -- nil/空字符串 = 使用 OpenCode 默认模型（当前 kimi-k3.2-flash）
+local MODEL          = config.model or "auto" -- "auto"=跟随 OpenCode 最近选用的模型；字符串=固定模型；""=opencode.jsonc 默认
 local TIMEOUT_SEC    = config.timeoutSec or 180
 local PANEL_W        = config.width or 560
 local PANEL_H        = config.height or 460
 local MESSAGE_NAME   = "selectionAsk"
 local DRAG_BAR_H     = 34
 local WORK_DIR       = config.workDir or (os.getenv("HOME") .. "/work/selection-ask")
+local FONT_SIZE      = tonumber(config.fontSize) or 16
 
 local PROMPT_TEMPLATE = config.promptTemplate or (
     "我在浏览器里选中了一段内容，请帮我快速解答。\n"
@@ -57,6 +58,7 @@ local turns = {} -- { { q = "...", a = "...", err = false }, ... }
 local uiDirty = false
 local pageReady = false
 local inputFocused = false
+local activeModelLabel = ""
 
 local function log(fmt, ...)
     print(string.format("[selection-ask] " .. fmt, ...))
@@ -67,6 +69,39 @@ local function stopTimer(t)
     return nil
 end
 
+local function resolveModel()
+    if MODEL ~= "auto" then
+        return (MODEL ~= "" and MODEL) or nil
+    end
+    -- 从 OpenCode 本地库读最近一个非空 model 的会话（即你在界面里刚选用的模型）
+    local db = os.getenv("HOME") .. "/.local/share/opencode/opencode.db"
+    local f = io.open(db, "r")
+    if not f then return nil end
+    f:close()
+    local cmd = "/usr/bin/sqlite3 -readonly -cmd '.timeout 150' \"" .. db
+        .. "\" \"select model from session_v2 where model is not null and model != '' order by time_updated desc limit 1;\" 2>/dev/null"
+    local p = io.popen(cmd)
+    if not p then return nil end
+    local out = p:read("*a")
+    p:close()
+    if not out or out:match("^%s*$") then return nil end
+    local ok, m = pcall(hs.json.decode, (out:gsub("%s+$", "")))
+    if ok and type(m) == "table" and m.providerID and m.id then
+        local s = tostring(m.providerID) .. "/" .. tostring(m.id)
+        if m.variant and m.variant ~= "" then s = s .. "#" .. tostring(m.variant) end
+        return s
+    end
+    return nil
+end
+
+local function shortModelName(full)
+    if not full or full == "" then return "默认模型" end
+    local idPart = full:match("/([^/]+)$") or full
+    local base, variant = idPart:match("^([^#]+)#(.+)$")
+    if base then return base .. " · " .. variant end
+    return idPart
+end
+
 local function syncUI()
     if not wv or not pageReady then uiDirty = true; return end
     uiDirty = false
@@ -75,6 +110,7 @@ local function syncUI()
         statusText = statusText,
         turns = turns,
         running = running,
+        modelLabel = activeModelLabel,
     }
     local js = "window.renderState && window.renderState(" .. hs.json.encode(payload) .. ");"
     wv:evaluateJavaScript(js)
@@ -110,19 +146,19 @@ body{box-sizing:border-box;display:flex;flex-direction:column;border-radius:10px
 #chat{flex:1;overflow-y:auto;padding:12px 14px;user-select:text;-webkit-user-select:text;}
 .turn{margin-bottom:16px;}
 .q{background:#2a303d;border-left:3px solid #5e9bff;border-radius:6px;padding:8px 10px;
-  color:#cfd8ec;white-space:pre-wrap;word-break:break-word;font-size:12.5px;margin-bottom:8px;max-height:150px;overflow-y:auto;}
-.q .qlabel{color:#7ea6f5;font-size:11px;margin-bottom:3px;font-weight:600;}
-.a{white-space:pre-wrap;word-break:break-word;color:#eef0f5;}
-.a pre{background:#14161a;border-radius:6px;padding:9px 10px;overflow-x:auto;white-space:pre;}
-.a code{font-family:Menlo,monospace;font-size:12px;background:rgba(255,255,255,.09);padding:1px 4px;border-radius:4px;}
+  color:#cfd8ec;white-space:pre-wrap;word-break:break-word;font-size:14px;margin-bottom:9px;max-height:170px;overflow-y:auto;}
+.q .qlabel{color:#7ea6f5;font-size:12px;margin-bottom:3px;font-weight:600;}
+.a{font-size:__FONT_SIZE__px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:#eef0f5;}
+.a pre{background:#14161a;border-radius:6px;padding:10px 11px;overflow-x:auto;white-space:pre;}
+.a code{font-family:Menlo,monospace;font-size:0.9em;background:rgba(255,255,255,.09);padding:1px 4px;border-radius:4px;}
 .a pre code{background:none;padding:0;}
 .a.err{color:#ff8a80;}
 .cursor{display:inline-block;width:7px;height:14px;background:#5e9bff;vertical-align:-2px;animation:pulse .8s infinite;}
 .empty{color:#7c828e;text-align:center;margin-top:80px;font-size:13px;}
 #inputbar{flex:0 0 48px;display:flex;align-items:center;gap:8px;padding:0 12px;
   border-top:1px solid rgba(255,255,255,.08);background:#202329;}
-#q{flex:1;height:32px;border-radius:7px;border:1px solid rgba(255,255,255,.15);
-  background:#2b2f38;color:#fff;padding:0 10px;font-size:13px;outline:none;box-sizing:border-box;}
+#q{flex:1;height:34px;border-radius:7px;border:1px solid rgba(255,255,255,.15);
+  background:#2b2f38;color:#fff;padding:0 11px;font-size:14px;outline:none;box-sizing:border-box;}
 #q:focus{border-color:#5e9bff;}
 #send{background:#0a84ff;color:#fff;font-weight:600;padding:0 14px;height:32px;border-radius:7px;border:0;cursor:pointer;}
 #send:disabled{background:#3a3f4b;color:#888;cursor:default;}
@@ -130,6 +166,7 @@ body{box-sizing:border-box;display:flex;flex-direction:column;border-radius:10px
 <div class="bar" id="dragbar">
   <span class="dot" id="dot"></span>
   <span class="title">OpenCode 快问</span>
+  <span id="modeltag" style="color:#7ea6f5;font-size:11px;background:rgba(94,155,255,.12);padding:1px 6px;border-radius:4px;white-space:nowrap;"></span>
   <span class="status" id="status">就绪</span>
   <button class="btn" id="newchat" title="清空并开启新话题">新话题</button>
   <button class="btn" id="closebtn" title="关闭 (Esc)">✕</button>
@@ -167,6 +204,7 @@ window.renderState = function(s){
   var atBottom = (chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 60);
   document.getElementById('dot').className = 'dot ' + s.statusKind;
   document.getElementById('status').textContent = s.statusText || '';
+  document.getElementById('modeltag').textContent = s.modelLabel || '';
   document.getElementById('send').disabled = !!s.running;
   var turns = Array.isArray(s.turns) ? s.turns : [];
   if (turns.length === 0) {
@@ -206,7 +244,7 @@ document.getElementById('newchat').addEventListener('click', function(e){
 });
 </script></body></html>
 ]==]
-    html = html:gsub("__DRAG_H__", tostring(DRAG_BAR_H)):gsub("__MSG__", MESSAGE_NAME)
+    html = html:gsub("__DRAG_H__", tostring(DRAG_BAR_H)):gsub("__MSG__", MESSAGE_NAME):gsub("__FONT_SIZE__", tostring(FONT_SIZE))
     return html
 end
 
@@ -469,9 +507,11 @@ local function runOpenCode(prompt, isFollowup)
         args[#args + 1] = "--session"
         args[#args + 1] = sessionID
     end
-    if MODEL and MODEL ~= "" then
+    local useModel = resolveModel()
+    activeModelLabel = shortModelName(useModel)
+    if useModel then
         args[#args + 1] = "-m"
-        args[#args + 1] = MODEL
+        args[#args + 1] = useModel
     end
     args[#args + 1] = prompt
 
@@ -717,7 +757,8 @@ function M.init()
     hs.urlevent.bind("selectionask", handler)
     hs.urlevent.bind("selectionAsk", handler)
 
-    log("已启动，模型=%s，CLI=%s", tostring(MODEL or "默认(kimi-k3.2-flash)"), CLI_PATH)
+    activeModelLabel = shortModelName(resolveModel())
+    log("已启动，模型配置=%s (当前解析=%s)，CLI=%s", tostring(MODEL), tostring(resolveModel()), CLI_PATH)
 end
 
 function M.getFrame()

@@ -32,7 +32,7 @@ git clone git@github.com:zhangjinglin/hammerspoon.git ~/.hammerspoon
 | `mouse_gestures.lua` | 注释 | 右键鼠标手势：按住右键**上滑** = 显示/隐藏键盘显示程序（Keyboard Viewer），**下滑** = Return；普通右键点击仍正常弹出菜单(已被 keypad 面板取代) |
 | `chrome_gestures.lua` | 注释 | ~~Chrome 专属右键手势~~（已合并到 `right_gestures.lua`） |
 | `right_gestures.lua` | 启用 | 全局右键手势：单击（≤15px）还给原生右键菜单；`←` 删除（`Delete`）、`↑` 复制（`Cmd+C`）、`↓` 粘贴（`Cmd+V`）、`→` 回车（`Return`）；Chrome 额外支持 `↓→` 关闭标签页（`Cmd+W`）、`↑→` 问 OpenCode（有选区问选区，无选区问当前网页）。拖动时实时显示轨迹线与动作胶囊，松手前折成未定义路径即可取消 |
-| `selection_ask.lua` | 启用 | Chrome 快问：右键 `↑→` 抓取选中文字（无选区则抓当前页 URL）发给 OpenCode 后台运行（默认模型 `workbuddy-ai/kimi-k3.2-flash`，工作目录固定在 `~/work/selection-ask` 独立项目），悬浮小窗流式显示答案；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
+| `selection_ask.lua` | 启用 | Chrome 快问：右键 `↑→` 抓取选中文字（无选区则抓当前页 URL）发给 OpenCode 后台运行（模型默认 `auto` 跟随 OpenCode 界面最近选用的模型含推理档位，可在 `config.selectionAsk.model` 写死；工作目录固定在 `~/work/selection-ask` 独立项目），悬浮小窗流式显示答案（标题栏蓝色标签实时显示当前所用模型，正文字号默认 16px、可用 `config.selectionAsk.fontSize` 调整）；支持小窗底部输入框在同一 session 继续追问，`Esc` 关闭，也支持 `hammerspoon://selectionask?text=...` 触发（host 会被系统转成小写） |
 | `mouse_voice.lua` | 启用 | 左键长按语音：在可编辑文本处按住左键 0.3s → HID 按住 Fn 键开始语音，松开左键松开 Fn 结束、文字上屏；非文本区/拖拽/微信内不触发(与 keypad 屏幕按键并存)；Fn 按住语义无盲切换翻转问题，松手即结束（右键删选区已迁入 `right_gestures.lua`） |
 | `keypad.lua` | 启用 | 菜单栏虚拟按键面板,**常驻屏幕**(点菜单栏图标展开/收起,点别处不消失;按住顶部拖动条可拖动)。含 豆包语音 / 退格 / 回车:退格/回车点击即向当前应用合成按键;豆包语音键**点一下开始、再点一下结束**(经 HID 层 `bin/hidtap` 合成,会话层豆包不认) |
 | `announcer.lua` | 启用 | 整点/半点花样语音报时（8:00–21:00）：优先播放 `.99` 每日生成的 `edge-tts` 多音色 MP3 与台词/微动作（`/Volumes/zjl/work/announcer-daily/today.json`），未挂载时自动回退本地多时段文案池 + 多音色 `say`；全屏倒计时遮罩按早中晚换色，前 3 秒防误触 `Esc` |
